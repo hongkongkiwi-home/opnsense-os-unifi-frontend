@@ -175,9 +175,9 @@ python3 -m venv .venv && .venv/bin/pip install jinja2
 GitHub Actions runs all of this (plus the FreeBSD cross-compile) on every
 push and PR; the proxy binary is kept as a build artifact.
 
-The .pkg manifest defaults to `abi: FreeBSD:14:amd64` (what
-`build-freebsd.sh` links against, covering OPNsense 25.x/26.x); building on
-FreeBSD picks the running base, and `ABI=` overrides it for anything else.
+The .pkg manifest defaults to `abi: FreeBSD:15:amd64` (verified against
+OPNsense 26.7 on a FreeBSD 15.1 base); building on FreeBSD picks the
+running base, and `ABI=FreeBSD:14:amd64` overrides it for 25.x boxes.
 
 Coverage: API client (auth modes, session cache, CSRF, CRUD, commands,
 api-key path mapping), proxy integration (frame/CSP/cookie rewriting,

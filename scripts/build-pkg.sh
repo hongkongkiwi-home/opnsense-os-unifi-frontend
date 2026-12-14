@@ -32,14 +32,15 @@ install -m 0755 "$REPO_ROOT/scripts/live-check.sh" \
     "$STAGE/usr/local/share/os-unifi-frontend/live-check.sh"
 (cd "$STAGE" && find usr -type f | sed 's|^|/|' | sort) > "$STAGE/plist"
 # pkg refuses to install with a mismatched ABI, so never guess silently.
-# OPNsense 25.x-26.x runs a FreeBSD 14 base and build-freebsd.sh links
-# against 14.4-RELEASE; override with ABI=FreeBSD:15:amd64 for a 15-based
-# box. Building on FreeBSD picks the running base automatically.
+# Verified on the production firewall: OPNsense 26.7 runs a FreeBSD 15.1
+# base, so cross builds default to FreeBSD:15:amd64 (build-freebsd.sh's
+# 14.4-linked binaries run fine on it); use ABI=FreeBSD:14:amd64 for
+# 25.x boxes. Building on FreeBSD picks the running base automatically.
 if [ -z "${ABI:-}" ]; then
     if [ "$(uname -s)" = "FreeBSD" ]; then
         ABI="FreeBSD:$(freebsd-version | cut -d. -f1):amd64"
     else
-        ABI="FreeBSD:14:amd64"
+        ABI="FreeBSD:15:amd64"
     fi
 fi
 (cat > "$STAGE/+MANIFEST" <<EOF
