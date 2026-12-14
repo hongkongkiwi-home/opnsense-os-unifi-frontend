@@ -9,12 +9,16 @@ console. This plugin manages it over its API, embeds its console in an
 OPNsense tab, exposes the same objects to agents over MCP, and puts a status
 widget on the dashboard.
 
+[![CI](https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend/actions/workflows/ci.yml)
 [![License: BSD-2-Clause](https://img.shields.io/badge/license-BSD--2--Clause-blue?style=flat-square)](LICENSE)
 [![OPNsense](https://img.shields.io/badge/OPNsense-24%2F25%2F26-e07a24?style=flat-square)](https://opnsense.org/)
+[![opnsense-packages](https://img.shields.io/badge/hongkongkiwi--home-opnsense--packages-1f6feb?style=flat-square)](https://github.com/hongkongkiwi-home/opnsense-packages)
 
 </div>
 
-> Unofficial project. Not affiliated with Ubiquiti.
+> Unofficial project. Not affiliated with Ubiquiti. Part of the
+> [hongkongkiwi-home](https://github.com/hongkongkiwi-home) OPNsense plugin
+> collection ([opnsense-packages](https://github.com/hongkongkiwi-home/opnsense-packages)).
 
 [Features](#features) · [Install](#install) · [Configure](#configure) · [Embedded console](#embedded-console) · [MCP server](#mcp-server-for-agents) · [Dashboard widget](#dashboard-widget) · [Security](#security-notes) · [Testing](#testing)
 
@@ -22,16 +26,22 @@ widget on the dashboard.
 
 Three replaceable pieces, all driven by one resource registry:
 
-1. **`unifi_api.py`** — stdlib-only API client. Authenticates with an API
-   key (`X-API-KEY`, integration API) and falls back to a local account
-   session (classic API) for full management. Every command prints one JSON
-   document. The `RESOURCES` table is the single source of truth: the UI,
-   configd actions and the MCP server all derive from it.
-2. **The OPNsense plugin** — MVC model, forms, ACL, menu, generic CRUD API
-   controllers, configd actions, Volt page and a dashboard widget.
-3. **`unifi-frontend-proxy`** — a Rust (tokio + rustls) TLS daemon that
-   re-serves the controller UI on a second port so the real console can be
-   framed inside an OPNsense tab.
+1. **Rust core + helper CLI (`unifi-frontend-core` / `unifi-frontend-api`)** —
+   the Cargo workspace in `daemon/` holds a single rustls-backed controller
+   client and the 39-resource `RESOURCES` table
+   ([`daemon/core/src/registry.rs`](daemon/core/src/registry.rs)). It
+   authenticates with an API key (`X-API-KEY`, integration API) for inventory
+   reads and falls back to a local account session (classic API) for full
+   management. Every CLI command prints one flat JSON document. The registry
+   is the single source of truth: the UI, configd actions and the MCP server
+   all derive from it.
+2. **The OPNsense plugin (`src/`)** — MVC model, forms, ACL, menu, generic
+   CRUD API controllers, configd actions, Volt page and a dashboard widget.
+3. **Rust daemons (`unifi-frontend-proxy` and `unifi-frontend-mcp`)** — a
+   tokio + rustls TLS proxy daemon that re-serves the controller UI on a
+   second port so the real console can be framed inside an OPNsense tab, plus
+   an optional MCP server daemon built on the same `unifi-frontend-core`
+   crate.
 
 ### Registry coverage
 
@@ -39,24 +49,65 @@ Three replaceable pieces, all driven by one resource registry:
 | --- | --- |
 | Inventory (read) | devices, clients, sites, events, alerts, administrators, neighbouring APs, guest authorizations + vouchers, client history, DPI stats, daily site/AP/gateway stats, recent sessions, system settings, site health |
 | Editing (CRUD) | WLANs (incl. schedules), networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, WLAN groups, static routes, dynamic DNS, AP groups and traffic rules/routes (v2), hotspot packages/operators/accounts, SNMP/NTP/remote-syslog/management settings, site settings |
-| Device actions | restart, LED on/off, locate on/off, upgrade, adopt, force-adopt, speedtest, forget, force-provision, PoE power-cycle (per port), port overrides (whole-array editor) |
+| Device actions | restart, LED on/off/default, locate on/off, upgrade, adopt, force-adopt, speedtest, speak, forget, force-provision, PoE power-cycle (per port), port overrides (whole-array editor) |
 | Client actions | block, unblock, kick, forget, authorize guest (with minutes), unauthorize guest; voucher create/revoke/extend; site create/rename/delete; alert archive/archive-all |
 
-Adding an object type is **one registry entry** — no new PHP route, menu
-pattern or MCP tool is needed.
+Adding an object type is **one registry entry** in
+[`daemon/core/src/registry.rs`](daemon/core/src/registry.rs) — no new PHP
+route, menu pattern or MCP tool is needed.
 
 ### Authentication model
 
-- **API key** (Network 9.x integration API): covers site and inventory
-  reads. Objects the integration API does not serve fail with an explicit
-  *"needs the classic API — add a local account"* error instead of a broken
-  request.
-- **Local account session**: everything, including writes. Cached 0600,
-  CSRF handled automatically.
+- **API key** (Network 9.x integration API): covers site and inventory reads
+  (`sites`, `devices`, `clients`). Objects the integration API does not serve
+  fail with an explicit classic-API error (*"is only served by the classic
+  API: add a local account..."*) instead of a broken request.
+- **Local account session**: everything, including writes. Session cache and
+  login circuit-breaker state are stored mode `0600` in
+  `/var/db/unifi-frontend`; CSRF tokens are handled automatically.
 
 ## Install
 
-Inside a checkout of [opnsense/plugins](https://github.com/opnsense/plugins):
+### Via `opnsense-packages` (upcoming)
+
+`os-unifi-frontend` (`Makefile` version `1.0.4`) does not yet have a tagged
+`v*` `.pkg` release, so it is not yet published in the unified
+[hongkongkiwi-home/opnsense-packages](https://github.com/hongkongkiwi-home/opnsense-packages)
+package catalog. Once a `v*` `.pkg` release is published, you will be able to
+install it directly with `pkg install os-unifi-frontend` after bootstrapping
+the repository on the firewall:
+
+```sh
+fetch -o /tmp/bootstrap.sh https://github.com/hongkongkiwi-home/opnsense-packages/releases/latest/download/bootstrap.sh && sh /tmp/bootstrap.sh
+```
+
+### Build and deploy from source
+
+Until a `.pkg` release is tagged, cross-compile all three FreeBSD amd64 Rust
+binaries (`unifi-frontend-proxy`, `unifi-frontend-api`, `unifi-frontend-mcp`)
+on a dev box and deploy over SSH:
+
+```sh
+sh scripts/build-freebsd.sh   # dist/unifi-frontend-{proxy,api,mcp}-freebsd-amd64
+sh scripts/deploy.sh root@<opnsense-ip>
+```
+
+[`scripts/deploy.sh`](scripts/deploy.sh) stages the cross-built binaries from
+`dist/` (or compiles them natively when run on FreeBSD with `cargo`
+installed), syncs `src/` into `/usr/local/`, runs migrations, reloads configd
+and clears the menu/ACL caches.
+
+To build a native FreeBSD `.pkg` archive instead:
+
+```sh
+sh scripts/build-freebsd.sh   # required first when building off FreeBSD
+sh scripts/build-pkg.sh       # emits dist/os-unifi-frontend-<version>.pkg on FreeBSD
+                              # (or stages dist/pkg-stage for `pkg create` elsewhere)
+```
+
+Or package inside a checkout of [opnsense/plugins](https://github.com/opnsense/plugins)
+after staging the FreeBSD binaries into
+`src/opnsense/scripts/OPNsense/UnifiFrontend/`:
 
 ```sh
 git clone https://github.com/opnsense/plugins
@@ -65,32 +116,28 @@ cd opnsense/plugins/net-mgmt/unifi-frontend
 make package            # produces work/pkg/os-unifi-frontend-<version>.txz
 ```
 
-On a dev box, build the console-proxy daemon for FreeBSD first:
+> **Note on [`scripts/install.sh`](scripts/install.sh):** the source-tarball
+> installer copies the plugin tree from `main` and only builds/installs
+> `unifi-frontend-proxy` when `cargo` is present on the firewall; use
+> `build-freebsd.sh` + `deploy.sh` (or `build-pkg.sh`) until tagged releases
+> bundle all three prebuilt FreeBSD binaries.
+
+### Uninstall
+
+Run [`scripts/uninstall.sh`](scripts/uninstall.sh) as root on the firewall:
 
 ```sh
-sh scripts/build-freebsd.sh   # dist/unifi-frontend-proxy-freebsd-amd64
-sh scripts/build-pkg.sh       # dist/os-unifi-frontend-<version>.pkg
+sh scripts/uninstall.sh
 ```
 
-Or deploy straight from this tree over SSH (builds the daemon if cargo is
-installed):
-
-```sh
-sh scripts/deploy.sh root@192.168.30.1
-```
-
-One-line installer on the firewall (root):
-
-```sh
-fetch -o - https://raw.githubusercontent.com/hongkongkiwi-home/opnsense-os-unifi-frontend/main/scripts/install.sh | sh
-```
-
-Uninstall: `sh scripts/uninstall.sh` (stops both daemons, removes plugin
-files, config and state; never touches the controller itself).
+This stops both daemons and removes plugin files, `/etc/rc.conf.d/` entries,
+`/etc/newsyslog.conf.d/unifi-frontend.conf`, config and state; it never
+touches the controller itself.
 
 ## Configure
 
-Settings live under **Services → UniFi Frontend → Settings**.
+Settings live under **Services → UniFi Frontend → Settings**
+(`/ui/unifi-frontend/`).
 
 1. Set the controller URL: `https://<host>:8443` for a self-hosted Network
    Application, `https://<address>` for a UniFi OS console.
@@ -103,59 +150,73 @@ Settings live under **Services → UniFi Frontend → Settings**.
 
 ## Embedded console
 
-Enable the console proxy in settings, then start it from the Console tab.
-The tab frames `https://<GUI host>:<port>/` — same hostname as the WebGUI,
-so controller cookies stay first-party. The Rust proxy handles the rest:
-strips `X-Frame-Options`, CSP `frame-ancestors` and `Strict-Transport-Security`
-(so the controller cannot pin HTTPS onto the firewall hostname), rebinds
-controller cookies (`SameSite=None` → `Lax`), rewrites `Origin`/`Referer`,
-tunnels WebSocket upgrades (reaped after 30 idle minutes), and forwards POST
-bodies with their `Content-Length` intact.
+Enable the console proxy in settings (default port `8200`), then start it
+from the Console tab. The tab frames `https://<GUI host>:<port>/` — same
+hostname as the WebGUI, so controller cookies stay first-party. The Rust
+proxy handles the rest: strips `X-Frame-Options`, CSP `frame-ancestors`,
+`Permissions-Policy`, COEP/CORP and `Strict-Transport-Security` (so the
+controller cannot pin HTTPS onto the firewall hostname), rebinds controller
+cookies (drops `Domain`, `SameSite=None` → `Lax`), rewrites
+`Origin`/`Referer`, tunnels WebSocket upgrades (reaped after 30 idle
+minutes), and forwards POST bodies with their `Content-Length` intact.
 
 The port is reachable from anywhere that routes to the firewall: add a
 firewall rule, and set *Allowed source networks* if you want the proxy
 itself to refuse other sources. Enabling it in settings renders
-`/etc/rc.conf.d/unifi_frontend_proxy` (`..._enable="YES"`), so it starts at
-boot; `sysrc unifi_frontend_proxy_enable=YES` still works for a manual
-override. Settings also follow the CARP peer through HA config sync.
+`/etc/rc.conf.d/unifi_frontend_proxy` (`unifi_frontend_proxy_enable="YES"`),
+so it starts at boot; `sysrc unifi_frontend_proxy_enable=YES` still works
+for a manual override. Settings also follow the CARP peer through HA config
+sync (`unifi_frontend_xmlrpc_sync()`).
 
 ## MCP server (for agents)
 
-An optional daemon exposes the same registry to MCP clients (Claude Code,
-Claude Desktop, Cursor). Enable it in settings, generate a token, and point
-your client at `http://<firewall>:8201/mcp` (Streamable HTTP; the legacy
-`/sse` transport is served too). Every request needs
-`Authorization: Bearer <token>`; `read_only` mode refuses every mutating
-tool; the listener defaults to 127.0.0.1 and to off. It reuses
-`unifi_api.py` in-process, so there is exactly one implementation of the
-controller API in this plugin.
+An optional Rust daemon (`unifi-frontend-mcp`) exposes the same registry to
+MCP clients (Claude Code, Claude Desktop, Cursor). Enable it in settings — a
+bearer token is generated automatically on first start (and can be replaced
+anytime with **Rotate token**) — and point your client at
+`http://<firewall>:8201/mcp` (Streamable HTTP; the legacy `/sse` transport
+is served too). Every request needs `Authorization: Bearer <token>`;
+`read_only` mode refuses every mutating tool; optional *Allowed source
+networks* restricts client CIDRs; the listener defaults to `127.0.0.1` and
+to off. Enabling it renders `/etc/rc.conf.d/unifi_frontend_mcp`
+(`unifi_frontend_mcp_enable="YES"`) for boot persistence. It links
+`unifi-frontend-core` in-process, so there is exactly one implementation of
+the controller API in this plugin.
 
 ## Dashboard widget
 
 The **UniFi Frontend** widget shows controller reachability, the active
 authentication mode, adopted device / client / AP / switch counts, and the
 running state of the console proxy and MCP server. It polls only plugin API
-endpoints covered by the plugin ACL.
+endpoints covered by the plugin ACL (`api/unifi-frontend/*`).
 
 Both daemons also appear on the **Services page** and the core dashboard
-**Services widget** (via `plugins.inc.d/unifi_frontend.inc`), where they can
-be started, stopped and restarted; their logs rotate through
-`/etc/newsyslog.conf.d/unifi-frontend`. Turning **Enable UniFi integration**
-off stops every controller request (the helper refuses them), while the
-pages themselves stay visible.
+**Services widget** (via `/usr/local/etc/inc/plugins.inc.d/unifi_frontend.inc`),
+where they can be started, stopped and restarted; their logs rotate through
+`/etc/newsyslog.conf.d/unifi-frontend.conf`. Turning **Enable UniFi
+integration** off stops every controller request (`unifi-frontend-api` and
+`unifi-frontend-mcp` both refuse them), while the pages themselves stay
+visible.
 
 ## Security notes
 
 - The console proxy port has **no application authentication**. Treat it as
-  an exposure: firewall it, bind it to a trusted interface, and leave it
-  disabled when unused.
-- `config.json` holds the API key or controller password in clear text on
-  the firewall (mode 0600, re-enforced on every helper run), like other
-  OPNsense service credentials.
+  an exposure: firewall it, bind it to a trusted interface, configure
+  *Allowed source networks*, and leave it disabled when unused.
+- `/usr/local/etc/unifi-frontend/config.json` holds the API key or controller
+  password in clear text on the firewall (mode `0600`, re-enforced on every
+  helper run), like other OPNsense service credentials. Session cache and
+  login-guard files in `/var/db/unifi-frontend` are also `0600`.
 - An API key with write scope can change wireless and firewall objects —
   grant the least permission that works.
-- TLS verification is on by default for both hops; turning it off is an
-  explicit, visible choice in the settings.
+- **TLS defaults:** the API client verifies the controller certificate by
+  default (`verify_tls` on; disabling it is an explicit choice in General
+  settings). The console proxy serves TLS by default using the WebGUI
+  certificate (`allow_plain` is off by default), while its upstream hop to
+  the controller (`verify_upstream`) defaults to off because most controllers
+  present a self-signed certificate — enable it in Console settings if your
+  controller uses a trusted certificate.
+- See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## Testing
 
@@ -165,21 +226,28 @@ Everything runs offline against a fake controller and a fake TLS upstream:
 ./scripts/dev-check.sh
 ```
 
-The configd template renders need jinja2, which macOS system python blocks
-via PEP 668; dev-check skips that suite when it is missing. Run it in the
-repo venv:
+This runs PHP lint, builds and unit-tests the Rust workspace (`cargo build
+--release && cargo test`), stages the three binaries, executes the six Python
+test suites, parse-checks the dashboard widget with Node, and syntax-checks
+every shell and rc.d script.
+
+The configd template renders need `jinja2`, which macOS system Python blocks
+via PEP 668; `dev-check.sh` skips that suite when it is missing. Run it in
+the repo venv:
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install jinja2
 .venv/bin/python tests/test_templates.py
 ```
 
-GitHub Actions runs all of this (plus the FreeBSD cross-compile) on every
-push and PR; the proxy binary is kept as a build artifact.
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs
+the template renders, `./scripts/dev-check.sh`, `cargo test --locked`, and
+the FreeBSD cross-compile (`scripts/build-freebsd.sh`) on every push and PR;
+the proxy binary is uploaded as a build artifact.
 
-The .pkg manifest defaults to `abi: FreeBSD:15:amd64` (verified against
-OPNsense 26.7 on a FreeBSD 15.1 base); building on FreeBSD picks the
-running base, and `ABI=FreeBSD:14:amd64` overrides it for 25.x boxes.
+The `.pkg` manifest defaults to `abi: FreeBSD:15:amd64` (verified against
+OPNsense 26.7 on a FreeBSD 15.1 base); building on FreeBSD picks the running
+base automatically, and `ABI=FreeBSD:14:amd64` overrides it for 25.x boxes.
 
 Coverage: API client (auth modes, session cache, CSRF, CRUD, commands,
 api-key path mapping), proxy integration (frame/CSP/cookie rewriting,
@@ -191,21 +259,30 @@ a controller action), and a parse check of the widget script.
 
 ## Status
 
-Works end to end in the offline suites, and the platform assumptions have
-been verified on a live OPNsense 26.7 box (configd wire form, certificate
-export, rendered configs at 0600). `sh
-/usr/local/share/os-unifi-frontend/live-check.sh` re-verifies action
-addressing, controller reads and the TLS handshake in one command on the
-box; see `AGENTS.md` for the full invariant list.
+Works end to end in the offline suites, and platform assumptions have been
+verified on a live OPNsense 26.7 box (configd wire form, certificate export,
+rendered configs at `0600`). Run
+`sh /usr/local/share/os-unifi-frontend/live-check.sh` (from
+[`scripts/live-check.sh`](scripts/live-check.sh)) on the firewall to
+re-verify action addressing, controller reads and the TLS handshake in one
+command; see [AGENTS.md](AGENTS.md) for the full architecture and invariant
+list.
 
 ## Roadmap
 
-Shipped in 1.0.3: traffic rules/routes (v2), WLAN groups, static routes,
-dynamic DNS, guest authorizations + vouchers, hotspot
-packages/operators/accounts, client history, DPI stats, curated settings
-writes (SNMP/NTP/remote syslog/management) with read-modify-write, site
-create/rename/delete, alert archiving, PoE port power-cycle, and a
-port-override editor. Still open, in rough order:
+Recent releases (see [CHANGELOG.md](CHANGELOG.md) for full details):
+
+- **1.0.4:** boot persistence via `/etc/rc.conf.d/unifi_frontend_{proxy,mcp}`,
+  HA CARP settings sync (`unifi_frontend_xmlrpc_sync`), `allow_plain`
+  template wiring, and BaseWidget rewrite with localized metadata strings.
+- **1.0.3:** traffic rules/routes (v2), WLAN groups, static routes, dynamic
+  DNS, guest authorizations + vouchers, hotspot packages/operators/accounts,
+  client history, DPI stats, curated settings writes
+  (SNMP/NTP/remote-syslog/management) with read-modify-write, site
+  create/rename/delete, alert archiving, PoE port power-cycle, and a
+  port-override editor.
+
+Still open, in rough order:
 
 - **Live verification** of the v2 response envelopes (traffic rules,
   AP groups) and of the SNMP/NTP/mgmt settings field names — rsyslogd
@@ -228,3 +305,4 @@ UniFi.
 ## License
 
 BSD 2-Clause. See [LICENSE](LICENSE) and the headers in the source files.
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
