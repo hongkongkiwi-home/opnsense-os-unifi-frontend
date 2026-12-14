@@ -22,11 +22,13 @@ if [ "$(uname -s)" = "FreeBSD" ]; then
   exit 0
 fi
 
-# Reuse a sibling plugin's cached sysroot when present.
-if [ -z "${FREEBSD_SYSROOT:-}" ] && [ ! -f "$SYSROOT_DIR/usr/lib/crt1.o" ]; then
+# Reuse a sibling plugin's cached sysroot when present (only if it carries
+# the C headers ring needs; headerless caches are re-extracted locally).
+if [ -z "${FREEBSD_SYSROOT:-}" ] && [ ! -f "$SYSROOT_DIR/usr/include/stdio.h" ]; then
   for sibling in opnsense-os-stealth-tunnels opnsense-os-proxycheap opnsense-os-whatsapp-bridge; do
     candidate="$REPO_ROOT/../$sibling/.freebsd-sysroot"
-    if [ -f "$candidate/usr/lib/crt1.o" ] && [ -f "$candidate/lib/librt.so.1" ]; then
+    if [ -f "$candidate/usr/lib/crt1.o" ] && [ -f "$candidate/lib/librt.so.1" ] \
+       && [ -f "$candidate/usr/include/stdio.h" ]; then
       SYSROOT_DIR="$candidate"
       echo "==> Reusing cached FreeBSD sysroot at $SYSROOT_DIR"
       break
@@ -39,7 +41,11 @@ if ! rustup target list --installed 2>/dev/null | grep -q "^${TARGET}$"; then
 fi
 RUST_LLD="$(find "$(rustc --print sysroot)" -name 'rust-lld' -type f 2>/dev/null | head -n 1 || true)"
 [ -n "$RUST_LLD" ] || { echo "ERROR: rust-lld not found" >&2; exit 1; }
-if [ ! -f "$SYSROOT_DIR/usr/lib/crt1.o" ] || [ ! -f "$SYSROOT_DIR/lib/librt.so.1" ]; then
+# ring compiles C against the sysroot, so it needs the FreeBSD headers,
+# not just the linker libs. A headerless cache (older sibling caches) is
+# re-extracted.
+if [ ! -f "$SYSROOT_DIR/usr/lib/crt1.o" ] || [ ! -f "$SYSROOT_DIR/lib/librt.so.1" ] \
+   || [ ! -f "$SYSROOT_DIR/usr/include/stdio.h" ]; then
   echo "==> Downloading minimal FreeBSD ${FREEBSD_REL} linker sysroot..."
   rm -rf "$SYSROOT_DIR"
   mkdir -p "$SYSROOT_DIR"
@@ -50,8 +56,9 @@ if [ ! -f "$SYSROOT_DIR/usr/lib/crt1.o" ] || [ ! -f "$SYSROOT_DIR/lib/librt.so.1
     './usr/lib/librt.so*' './usr/lib/libutil.so*' './usr/lib/libgcc_s.so*' \
     './usr/lib/libcompiler_rt.a' './usr/lib/libgcc.a' './lib/libc.so*' \
     './lib/libm.so*' './lib/librt.so*' './lib/libthr.so*' './lib/libutil.so*' \
-    './lib/libgcc_s.so*' 2>/dev/null || true
+    './lib/libgcc_s.so*' './usr/include/*' 2>/dev/null || true
   [ -f "$SYSROOT_DIR/usr/lib/crt1.o" ] || { echo "ERROR: sysroot extract failed" >&2; exit 1; }
+  [ -f "$SYSROOT_DIR/usr/include/stdio.h" ] || { echo "ERROR: sysroot has no C headers" >&2; exit 1; }
 fi
 LINKER_WRAPPER="$SYSROOT_DIR/freebsd-lld.sh"
 cat > "$LINKER_WRAPPER" <<EOF
@@ -62,6 +69,8 @@ chmod +x "$LINKER_WRAPPER"
 echo "==> Cross-compiling unifi-frontend-proxy for ${TARGET}..."
 cd "$REPO_ROOT/daemon"
 CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER="$LINKER_WRAPPER" \
+CC_x86_64_unknown_freebsd="${CC_X86_64_UNKNOWN_FREEBSD:-clang}" \
+CFLAGS_x86_64_unknown_freebsd="--sysroot=${SYSROOT_DIR}" \
 RUSTFLAGS="-C linker-flavor=ld.lld -C link-arg=--sysroot=${SYSROOT_DIR} -C link-arg=-L${SYSROOT_DIR}/usr/lib -C link-arg=-L${SYSROOT_DIR}/lib -C link-arg=--dynamic-linker=/libexec/ld-elf.so.1" \
   cargo build --release --target "$TARGET"
 cp "target/${TARGET}/release/unifi-frontend-proxy" "$OUT_BIN"
