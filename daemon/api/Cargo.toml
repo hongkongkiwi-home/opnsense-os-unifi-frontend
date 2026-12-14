@@ -1,0 +1,10 @@
+[package]
+name = "unifi-frontend-api"
+version = "1.0.0"
+edition = "2021"
+description = "UniFi Network helper CLI for the OPNsense os-unifi-frontend plugin"
+license = "BSD-2-Clause"
+
+[dependencies]
+unifi-frontend-core = { path = "../core" }
+serde_json = "1"

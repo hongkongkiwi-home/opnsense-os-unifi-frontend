@@ -1,0 +1,19 @@
+[package]
+name = "unifi-frontend-mcp"
+version = "1.0.0"
+edition = "2021"
+description = "MCP server exposing the os-unifi-frontend resource registry over Streamable HTTP and legacy SSE"
+license = "BSD-2-Clause"
+
+[lib]
+name = "unifi_frontend_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "unifi-frontend-mcp"
+path = "src/main.rs"
+
+[dependencies]
+unifi-frontend-core = { path = "../core" }
+serde_json = "1"
+libc = "0.2"

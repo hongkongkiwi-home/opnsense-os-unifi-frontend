@@ -51,10 +51,13 @@ class SettingsController extends ApiMutableModelControllerBase
     }
 
     /**
-     * Probe the controller with the stored settings.
+     * Probe the controller with the stored settings. ?force=1 makes one
+     * login attempt even when the helper's login guard is tripped after
+     * repeated credential rejections.
      */
     public function testAction()
     {
-        return (new Client())->envelope('describe');
+        $force = (string)$this->request->get('force');
+        return (new Client())->envelope($force === '1' ? 'describe_force' : 'describe');
     }
 }

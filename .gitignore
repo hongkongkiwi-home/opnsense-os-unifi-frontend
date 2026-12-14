@@ -8,4 +8,6 @@ dist/
 *.pid
 .freebsd-sysroot/
 src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
+src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-api
+src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-mcp
 .venv/

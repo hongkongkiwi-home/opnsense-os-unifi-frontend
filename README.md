@@ -114,8 +114,10 @@ bodies with their `Content-Length` intact.
 
 The port is reachable from anywhere that routes to the firewall: add a
 firewall rule, and set *Allowed source networks* if you want the proxy
-itself to refuse other sources. `sysrc unifi_frontend_proxy_enable=YES`
-starts it at boot.
+itself to refuse other sources. Enabling it in settings renders
+`/etc/rc.conf.d/unifi_frontend_proxy` (`..._enable="YES"`), so it starts at
+boot; `sysrc unifi_frontend_proxy_enable=YES` still works for a manual
+override. Settings also follow the CARP peer through HA config sync.
 
 ## MCP server (for agents)
 

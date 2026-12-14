@@ -42,6 +42,13 @@
         <help>Stored in config.xml like other OPNsense service passwords. Use a dedicated controller account with the permissions you actually need.</help>
     </field>
     <field>
+        <id>unifi.general.login_max_attempts</id>
+        <label>Login attempt limit</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>After this many rejected logins with the same credentials the plugin pauses login attempts entirely, so the controller's own lockout can expire. Saving changed credentials allows one new attempt; the connection test's Force retry makes a single attempt without changing anything.</help>
+    </field>
+    <field>
         <id>unifi.general.verify_tls</id>
         <label>Verify controller certificate</label>
         <type>checkbox</type>

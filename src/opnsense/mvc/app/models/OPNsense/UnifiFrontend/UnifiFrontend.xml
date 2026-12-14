@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <model>
     <mount>//OPNsense/UnifiFrontend</mount>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <description>UniFi controller frontend</description>
     <items>
         <general>
@@ -37,6 +37,13 @@
             <password type="TextField">
                 <Required>N</Required>
             </password>
+            <login_max_attempts type="IntegerField">
+                <default>3</default>
+                <Required>N</Required>
+                <MinimumValue>1</MinimumValue>
+                <MaximumValue>10</MaximumValue>
+                <ValidationMessage>Use a login attempt limit between 1 and 10</ValidationMessage>
+            </login_max_attempts>
             <verify_tls type="BooleanField">
                 <default>1</default>
                 <Required>Y</Required>

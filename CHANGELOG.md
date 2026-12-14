@@ -1,6 +1,28 @@
 # Changelog
 
-# Changelog
+## 1.0.4 - 2026-12-15
+
+OPNsense-integration round: hook into the service framework the way core
+and the plugin collection expect.
+
+- **Boot persistence:** the daemons used to be UI-start only — a reboot
+  silently dropped a "running" console proxy or MCP server. Enabling one in
+  settings now renders `/etc/rc.conf.d/unifi_frontend_proxy` /
+  `unifi_frontend_mcp` (`*_enable="YES"`) exactly like ddclient, so the
+  rc.d scripts start them at boot. `uninstall.sh` removes both files.
+- **HA settings sync:** `unifi_frontend_xmlrpc_sync()` publishes the
+  `OPNsense.UnifiFrontend` section to the CARP peer and restarts both
+  services there, the same shape as ddclient's hook.
+- **Proxy `allow_plain` honored:** the model and the settings form expose
+  the knob, but the template hardcoded `"allow_plain": false`; it now
+  follows the model.
+- **Dashboard widget:** rewritten onto the BaseWidget helpers every other
+  widget uses (`ajaxCall` with retry/timeout, `dataChanged` redraw
+  suppression, `translations` from the widget Metadata — now localized
+  keys instead of hardcoded English).
+- **Packaging test grammar:** URL wiring test accepts camelCase actions
+  (`portOverride`), matching Phalcon routing; packaging + template suites
+  cover the new rc.conf.d renders, the boot-state wiring and the sync hook.
 
 ## 1.0.3 - 2026-12-15
 

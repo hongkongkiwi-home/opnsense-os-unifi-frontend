@@ -41,8 +41,9 @@ class Client
 {
     /** configd action names, under the unifi_frontend service. */
     protected static $actions = [
-        'describe', 'registry', 'health', 'list', 'get', 'add', 'set', 'delete',
-        'device', 'client', 'command', 'portoverride', 'raw', 'raw_write',
+        'describe', 'describe_force', 'registry', 'health', 'list', 'get',
+        'add', 'set', 'delete', 'device', 'client', 'command', 'portoverride',
+        'raw', 'raw_write',
         'proxy_start', 'proxy_stop', 'proxy_status', 'proxy_restart',
         'mcp_start', 'mcp_stop', 'mcp_status', 'mcp_restart',
     ];

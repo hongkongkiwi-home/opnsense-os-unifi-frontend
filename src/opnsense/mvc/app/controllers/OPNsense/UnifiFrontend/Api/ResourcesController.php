@@ -140,7 +140,7 @@ class ResourcesController extends ApiControllerBase
         return (new Client())->envelope('client', [$identifier, $command, (string)($minutes ?: 480)]);
     }
 
-    /** Whitelisted cmd managers, mirroring unifi_api.MANAGERS. */
+    /** Whitelisted cmd managers, mirroring the core crate's MANAGERS (unifi-frontend-core). */
     protected static $managers = ['stamgr', 'devmgr', 'evtmgr', 'hotspot',
         'sitemgr', 'backup'];
 

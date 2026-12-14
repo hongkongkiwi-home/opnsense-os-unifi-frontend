@@ -20,6 +20,9 @@ class ControllerState(object):
     def __init__(self):
         self.api_key = 'good-key'
         self.logins = 0
+        # Login failure behaviour: 'ok' (default), 'reject' (401 invalid
+        # credentials) or 'ban' (429 too many attempts) for guard tests.
+        self.login_mode = 'ok'
         self.requests = []
         self.wlans = [{'_id': 'w1', 'name': 'home'}]
         self.devices = [{'_id': 'd1', 'name': 'ap-1', 'model': 'U7PG2',
@@ -170,8 +173,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {'message': 'not found'})
         if path == '/api/auth/login' and method == 'POST':
             state.logins += 1
-            if body != {'username': 'admin', 'password': 'secret'}:
-                return self._send(400, {'meta': {'rc': 'error', 'msg': 'bad credentials'}})
+            if state.login_mode == 'ban':
+                return self._send(429, {'meta': {'rc': 'error',
+                                                 'msg': 'api.err.UserTempBanned'},
+                                        'message': 'too many login attempts, '
+                                                   'please try again later'})
+            if state.login_mode == 'reject' or body != {'username': 'admin',
+                                                        'password': 'secret'}:
+                return self._send(401, {'meta': {'rc': 'error',
+                                                 'msg': 'api.err.InvalidLogin'}})
             headers = {'Set-Cookie': 'TOKEN=abc; Path=/; HttpOnly'}
             if state.send_csrf:
                 headers['X-CSRF-Token'] = 'tok-1'

@@ -24,7 +24,7 @@ LIBRARY = os.path.join(SRC, 'mvc', 'app', 'library', 'OPNsense', 'UnifiFrontend'
 
 # command path -> expected number of %s placeholders
 EXPECTED_ACTIONS = {
-    'describe': 0, 'registry': 0, 'health': 0,
+    'describe': 0, 'describe_force': 0, 'registry': 0, 'health': 0,
     'list': 1, 'get': 2, 'add': 2, 'set': 3, 'delete': 2,
     'device': 2, 'client': 3, 'command': 3, 'portoverride': 2,
     'raw': 2, 'raw_write': 3,
@@ -273,7 +273,8 @@ class WiringTests(unittest.TestCase):
         with open(os.path.join(ROOT, 'scripts', 'uninstall.sh')) as handle:
             text = handle.read()
         for needle in ('OPNsense/UnifiFrontend', 'actions_unifi_frontend.conf',
-                       'unifi-frontend-proxy', 'unifi_frontend_mcp.py',
+                       'unifi-frontend-proxy', 'unifi-frontend-api',
+                       'unifi-frontend-mcp',
                        'rc.d/unifi_frontend_proxy', 'rc.d/unifi_frontend_mcp',
                        'UniFiFrontend.js', 'unifi_frontend.inc',
                        'newsyslog.conf.d/unifi-frontend.conf',

@@ -7,7 +7,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET="x86_64-unknown-freebsd"
 OUT_DIR="$REPO_ROOT/dist"
-OUT_BIN="$OUT_DIR/unifi-frontend-proxy-freebsd-amd64"
 SYSROOT_DIR="${FREEBSD_SYSROOT:-$REPO_ROOT/.freebsd-sysroot}"
 FREEBSD_REL="${FREEBSD_REL:-14.4-RELEASE}"
 BASE_TXZ_URL="https://download.freebsd.org/releases/amd64/${FREEBSD_REL}/base.txz"
@@ -16,9 +15,11 @@ mkdir -p "$OUT_DIR"
 if [ "$(uname -s)" = "FreeBSD" ]; then
   echo "==> Building natively on FreeBSD..."
   (cd "$REPO_ROOT/daemon" && cargo build --release)
-  cp "$REPO_ROOT/daemon/target/release/unifi-frontend-proxy" "$OUT_BIN"
-  chmod +x "$OUT_BIN"
-  ls -lh "$OUT_BIN"
+  for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+    cp "$REPO_ROOT/daemon/target/release/$name" "$OUT_DIR/$name-freebsd-amd64"
+    chmod +x "$OUT_DIR/$name-freebsd-amd64"
+    ls -lh "$OUT_DIR/$name-freebsd-amd64"
+  done
   exit 0
 fi
 
@@ -113,7 +114,7 @@ if [ -z "$CROSS_AR" ]; then
 fi
 [ -n "$CROSS_AR" ] || CROSS_AR="ar"
 
-echo "==> Cross-compiling unifi-frontend-proxy for ${TARGET} (CC=${CROSS_CC})..."
+echo "==> Cross-compiling unifi-frontend-proxy, unifi-frontend-api and unifi-frontend-mcp for ${TARGET} (CC=${CROSS_CC})..."
 cd "$REPO_ROOT/daemon"
 
 # FreeBSD target version follows the sysroot release major (14.4-RELEASE ->
@@ -138,7 +139,9 @@ ENVLIST
 
 export RUSTFLAGS="-C linker-flavor=ld.lld -C link-arg=--sysroot=${SYSROOT_DIR} -C link-arg=-L${SYSROOT_DIR}/usr/lib -C link-arg=-L${SYSROOT_DIR}/lib -C link-arg=--dynamic-linker=/libexec/ld-elf.so.1"
 cargo build --release --target "$TARGET"
-cp "target/${TARGET}/release/unifi-frontend-proxy" "$OUT_BIN"
-chmod +x "$OUT_BIN"
-file "$OUT_BIN"
-ls -lh "$OUT_BIN"
+for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+  cp "target/${TARGET}/release/$name" "$OUT_DIR/$name-freebsd-amd64"
+  chmod +x "$OUT_DIR/$name-freebsd-amd64"
+  file "$OUT_DIR/$name-freebsd-amd64"
+  ls -lh "$OUT_DIR/$name-freebsd-amd64"
+done

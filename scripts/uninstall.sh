@@ -8,13 +8,15 @@ if [ -x /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy 
         --config /usr/local/etc/unifi-frontend/proxy.json \
         --pidfile /var/run/unifi_frontend_proxy.pid >/dev/null 2>&1 || true
 fi
-if [ -x /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_frontend_mcp.py ]; then
-    /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_frontend_mcp.py stop \
+if [ -x /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-mcp ]; then
+    /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-mcp stop \
         --config /usr/local/etc/unifi-frontend/mcp.json \
         --pidfile /var/run/unifi_frontend_mcp.pid >/dev/null 2>&1 || true
 fi
 
 echo "==> Removing plugin files..."
+# unifi-frontend-api (helper CLI) and unifi-frontend-mcp live in the same
+# scripts directory and go with it.
 rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
        /usr/local/opnsense/mvc/app/controllers/OPNsense/UnifiFrontend \
        /usr/local/opnsense/mvc/app/models/OPNsense/UnifiFrontend \

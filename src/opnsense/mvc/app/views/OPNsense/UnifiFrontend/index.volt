@@ -630,10 +630,33 @@ $(document).ready(function () {
     $('#unifi-console-restart').on('click', function () { consoleAction('restart'); });
     $('#unifi-status-refresh').on('click', loadStatus);
 
+    function showTestResult(info) {
+        var text;
+        if (info.status === 'ok') {
+            text = 'OK: authenticated with ' + (info.data.mode === 'api-key' ? 'an API key' : 'a local account');
+            var guard = info.data.login_guard || {};
+            if (guard.cooldown_remaining > 0) {
+                text += ' (logins paused for ' + guard.cooldown_remaining + 's: the controller is refusing them)';
+            } else if (guard.fail_count > 0) {
+                text += ' (' + guard.fail_count + ' rejected login(s) recorded)';
+            }
+        } else {
+            text = info.message;
+        }
+        $('#unifi-test-result').removeClass('hidden').text(text);
+    }
+
     $('#unifi-test-connection').on('click', function () {
         apiGet('/api/unifi-frontend/settings/test').then(function (info) {
-            $('#unifi-test-result').removeClass('hidden').text(
-                'OK: authenticated with ' + (info.mode === 'api-key' ? 'an API key' : 'a local account'));
+            showTestResult(info);
+        }).catch(function (error) {
+            $('#unifi-test-result').removeClass('hidden').text(error.message);
+        });
+    });
+
+    $('#unifi-force-retry').on('click', function () {
+        apiGet('/api/unifi-frontend/settings/test?force=1').then(function (info) {
+            showTestResult(info);
         }).catch(function (error) {
             $('#unifi-test-result').removeClass('hidden').text(error.message);
         });
@@ -813,6 +836,10 @@ $(document).ready(function () {
                 </button>
                 <button class="btn btn-default" id="unifi-test-connection" type="button">
                     {{ lang._('Test connection') }}
+                </button>
+                <button class="btn btn-default" id="unifi-force-retry" type="button"
+                        title="{{ lang._('Make one login attempt even when logins are paused after rejected credentials') }}">
+                    {{ lang._('Force retry') }}
                 </button>
             </div>
 

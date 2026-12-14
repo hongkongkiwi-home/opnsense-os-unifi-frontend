@@ -24,6 +24,25 @@ else
     echo "skipped: php not installed"
 fi
 
+echo "== rust build"
+BINARIES="unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp"
+if command -v cargo >/dev/null 2>&1; then
+    mkdir -p src/opnsense/scripts/OPNsense/UnifiFrontend
+    if (cd daemon && cargo build --release && cargo test --quiet); then
+        for name in $BINARIES; do
+            cp "daemon/target/release/$name" \
+               "src/opnsense/scripts/OPNsense/UnifiFrontend/$name"
+            chmod 0755 "src/opnsense/scripts/OPNsense/UnifiFrontend/$name"
+        done
+        echo "ok"
+    else
+        echo "FAIL cargo build"
+        status=1
+    fi
+else
+    echo "skipped: cargo not installed (Rust suites and staged binaries need it)"
+fi
+
 for suite in tests/test_unifi_api.py tests/test_unifi_frontend_proxy.py tests/test_unifi_mcp.py \
              tests/test_templates.py tests/test_packaging.py tests/test_view.py; do
     echo "== $suite"
@@ -31,22 +50,6 @@ for suite in tests/test_unifi_api.py tests/test_unifi_frontend_proxy.py tests/te
         status=1
     fi
 done
-
-echo "== proxy daemon"
-if command -v cargo >/dev/null 2>&1; then
-    mkdir -p src/opnsense/scripts/OPNsense/UnifiFrontend
-    if (cd daemon && cargo build --release) && \
-       cp daemon/target/release/unifi-frontend-proxy \
-          src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy && \
-       chmod 0755 src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy; then
-        echo "ok"
-    else
-        echo "FAIL cargo build"
-        status=1
-    fi
-else
-    echo "skipped: cargo not installed (proxy tests need the built binary)"
-fi
 echo "== widget script"
 if command -v node >/dev/null 2>&1; then
     if node --input-type=module --check < src/opnsense/www/js/widgets/UniFiFrontend.js; then

@@ -12,21 +12,27 @@ CTL_SOCK="$CTL_DIR/ssh.sock"
 SSH_OPTS="-o ControlMaster=auto -o ControlPath=$CTL_SOCK -o ControlPersist=60"
 trap 'ssh -o ControlPath="$CTL_SOCK" -O exit "$HOST" >/dev/null 2>&1 || true; rm -rf "$CTL_DIR"' EXIT
 
-STAGED="$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy"
+STAGED="$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend"
 BIN_SRC="$REPO_ROOT/dist/unifi-frontend-proxy-freebsd-amd64"
 if [ -f "$BIN_SRC" ]; then
-    echo "==> Staging the cross-built FreeBSD proxy binary..."
-    mkdir -p "$(dirname "$STAGED")"
-    install -m 0755 "$BIN_SRC" "$STAGED"
+    echo "==> Staging the cross-built FreeBSD binaries..."
+    mkdir -p "$STAGED"
+    for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+        if [ -f "$REPO_ROOT/dist/$name-freebsd-amd64" ]; then
+            install -m 0755 "$REPO_ROOT/dist/$name-freebsd-amd64" "$STAGED/$name"
+        fi
+    done
 elif command -v cargo >/dev/null 2>&1 && [ "$(uname -s)" = "FreeBSD" ]; then
-    echo "==> Building the console proxy daemon natively..."
+    echo "==> Building the daemons natively..."
     (cd "$REPO_ROOT/daemon" && cargo build --release)
-    mkdir -p "$(dirname "$STAGED")"
-    install -m 0755 "$REPO_ROOT/daemon/target/release/unifi-frontend-proxy" "$STAGED"
+    mkdir -p "$STAGED"
+    for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+        install -m 0755 "$REPO_ROOT/daemon/target/release/$name" "$STAGED/$name"
+    done
 else
-    echo "==> WARNING: no $BIN_SRC and not on FreeBSD; deploying the staged binary unchanged"
+    echo "==> WARNING: no $BIN_SRC and not on FreeBSD; deploying the staged binaries unchanged"
 fi
-chmod 0755 "$STAGED" 2>/dev/null || true
+chmod 0755 "$STAGED/unifi-frontend-proxy" 2>/dev/null || true
 
 echo "==> Stopping the console proxy if it is running (binary overwrite)..."
 WAS_RUNNING=$(ssh $SSH_OPTS "$HOST" /bin/sh <<'EOF'
