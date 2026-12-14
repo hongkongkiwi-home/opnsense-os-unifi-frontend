@@ -995,15 +995,18 @@ def daemonize(pidfile, logfile, validate=None):
         _report(write_fd, 'err:cannot write pidfile: %s' % exc)
         os._exit(1)
     _report(write_fd, 'ok:%d' % os.getpid())
+    # Marker for the daemon child; the parent never reaches this point.
+    return ''
     # Only the daemon child reaches this: an empty report tells command_start
     # to go on serving with the prepared server.
     return ''
 
 
-def build_server(config):
+def build_server(config, start_sweeper=True):
     app = McpServer(config)
     httpd = McpHTTPServer((app.listen, app.port), McpHandler, app)
-    app.start_sweeper()
+    if start_sweeper:
+        app.start_sweeper()
     return httpd
 
 
@@ -1012,7 +1015,9 @@ _PREPARED_SERVER = None
 
 def _validate_prepared(config):
     """Runs in the daemon child after the fork; the server was already
-    bound by the parent pre-fork (forks inherit the socket)."""
+    bound by the parent pre-fork (forks inherit the socket). The sweeper
+    deliberately did not start pre-fork: fork with live threads can
+    deadlock, so the child starts it when serving begins."""
     if _PREPARED_SERVER is None:
         raise RuntimeError('no prepared server')
 
@@ -1030,6 +1035,8 @@ def command_serve(args):
     if _PREPARED_SERVER is not None:
         httpd = _PREPARED_SERVER
         _PREPARED_SERVER = None
+        if not getattr(httpd.app, 'sweeper', None):
+            httpd.app.start_sweeper()
     else:
         try:
             httpd = build_server(config)
