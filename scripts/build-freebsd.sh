@@ -63,16 +63,81 @@ fi
 LINKER_WRAPPER="$SYSROOT_DIR/freebsd-lld.sh"
 cat > "$LINKER_WRAPPER" <<EOF
 #!/usr/bin/env sh
-exec "$RUST_LLD" "\$@" --sysroot=${SYSROOT_DIR}
+if [ "\${1:-}" = "-flavor" ]; then
+    f1="\$1"; f2="\$2"; shift 2
+    exec "$RUST_LLD" "\$f1" "\$f2" \\
+        "$SYSROOT_DIR/usr/lib/Scrt1.o" \\
+        "$SYSROOT_DIR/usr/lib/crti.o" \\
+        "$SYSROOT_DIR/usr/lib/crtbeginS.o" \\
+        "\$@" \\
+        "$SYSROOT_DIR/usr/lib/crtendS.o" \\
+        "$SYSROOT_DIR/usr/lib/crtn.o"
+else
+    exec "$RUST_LLD" \\
+        "$SYSROOT_DIR/usr/lib/Scrt1.o" \\
+        "$SYSROOT_DIR/usr/lib/crti.o" \\
+        "$SYSROOT_DIR/usr/lib/crtbeginS.o" \\
+        "\$@" \\
+        "$SYSROOT_DIR/usr/lib/crtendS.o" \\
+        "$SYSROOT_DIR/usr/lib/crtn.o"
+fi
 EOF
 chmod +x "$LINKER_WRAPPER"
-echo "==> Cross-compiling unifi-frontend-proxy for ${TARGET}..."
+
+# C cross compiler for the bundled ring crate: Apple clang works with an
+# explicit --target; full LLVM (brew install llvm) also fine.
+CROSS_CC="${UNIFI_CROSS_CC:-}"
+if [ -z "$CROSS_CC" ]; then
+    for c in clang /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang; do
+        if command -v "$c" >/dev/null 2>&1; then
+            CROSS_CC="$(command -v "$c")"
+            break
+        fi
+    done
+fi
+[ -n "$CROSS_CC" ] || { echo "ERROR: no C compiler for the cross build (ring needs one)." >&2; exit 1; }
+
+# Archive tool must support ELF members: Apple's ar silently skips them.
+SYSROOT_HOST="$(rustc --print sysroot)"
+CROSS_AR="${UNIFI_CROSS_AR:-}"
+if [ -z "$CROSS_AR" ]; then
+    for c in "$SYSROOT_HOST/lib/rustlib/aarch64-apple-darwin/bin/llvm-ar" \
+             "$SYSROOT_HOST/lib/rustlib/x86_64-apple-darwin/bin/llvm-ar" \
+             llvm-ar /opt/homebrew/opt/llvm/bin/llvm-ar \
+             /opt/homebrew/opt/binutils/bin/ar; do
+        if [ -x "$c" ] || command -v "$c" >/dev/null 2>&1; then
+            CROSS_AR="$(command -v "$c" 2>/dev/null || echo "$c")"
+            break
+        fi
+    done
+fi
+[ -n "$CROSS_AR" ] || CROSS_AR="ar"
+
+echo "==> Cross-compiling unifi-frontend-proxy for ${TARGET} (CC=${CROSS_CC})..."
 cd "$REPO_ROOT/daemon"
-CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER="$LINKER_WRAPPER" \
-CC_x86_64_unknown_freebsd="${CC_X86_64_UNKNOWN_FREEBSD:-clang}" \
-CFLAGS_x86_64_unknown_freebsd="--sysroot=${SYSROOT_DIR}" \
-RUSTFLAGS="-C linker-flavor=ld.lld -C link-arg=--sysroot=${SYSROOT_DIR} -C link-arg=-L${SYSROOT_DIR}/usr/lib -C link-arg=-L${SYSROOT_DIR}/lib -C link-arg=--dynamic-linker=/libexec/ld-elf.so.1" \
-  cargo build --release --target "$TARGET"
+
+# FreeBSD target version follows the sysroot release major (14.4-RELEASE ->
+# freebsd14.0 target triple).
+FREEBSD_VER="$(echo "${FREEBSD_REL}" | cut -d. -f1).0"
+TARGET_UPPER="$(echo "$TARGET" | tr 'a-z-' 'A-Z_')"
+TARGET_LOWER="$(echo "$TARGET" | tr '-' '_')"
+export CARGO_TARGET_${TARGET_UPPER}_LINKER="$LINKER_WRAPPER"
+
+# cc crate checks env in both camel-target and upper-target spellings.
+CC_VALUE="$CROSS_CC"
+AR_VALUE="$CROSS_AR"
+CFLAGS_VALUE="--target=${TARGET}${FREEBSD_VER} --sysroot=${SYSROOT_DIR} -I${SYSROOT_DIR}/usr/include"
+while read -r VAR VAL; do
+    export "${VAR}_${TARGET_UPPER}=$VAL"
+    export "${VAR}_${TARGET_LOWER}=$VAL"
+done <<ENVLIST
+CC ${CC_VALUE}
+AR ${AR_VALUE}
+CFLAGS ${CFLAGS_VALUE}
+ENVLIST
+
+export RUSTFLAGS="-C linker-flavor=ld.lld -C link-arg=--sysroot=${SYSROOT_DIR} -C link-arg=-L${SYSROOT_DIR}/usr/lib -C link-arg=-L${SYSROOT_DIR}/lib -C link-arg=--dynamic-linker=/libexec/ld-elf.so.1"
+cargo build --release --target "$TARGET"
 cp "target/${TARGET}/release/unifi-frontend-proxy" "$OUT_BIN"
 chmod +x "$OUT_BIN"
 file "$OUT_BIN"
