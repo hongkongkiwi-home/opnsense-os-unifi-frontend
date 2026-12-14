@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Packaging checks: configd actions, XML, +TARGETS and API wiring.
+
+Run: python3 tests/test_packaging.py
+"""
+
+import os
+import re
+import stat
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SRC = os.path.join(ROOT, 'src', 'opnsense')
+UNIFI = os.path.join(SRC, 'mvc', 'app', 'models', 'OPNsense', 'UnifiFrontend')
+CONTROLLERS = os.path.join(SRC, 'mvc', 'app', 'controllers', 'OPNsense', 'UnifiFrontend')
+ACTIONS = os.path.join(SRC, 'service', 'conf', 'actions.d', 'actions_unifi_frontend.conf')
+TEMPLATE_DIR = os.path.join(SRC, 'service', 'templates', 'OPNsense', 'UnifiFrontend')
+VIEW = os.path.join(SRC, 'mvc', 'app', 'views', 'OPNsense', 'UnifiFrontend', 'index.volt')
+WIDGET_JS = os.path.join(SRC, 'www', 'js', 'widgets', 'UniFiFrontend.js')
+WIDGET_META = os.path.join(SRC, 'www', 'js', 'widgets', 'Metadata', 'UniFiFrontend.xml')
+LIBRARY = os.path.join(SRC, 'mvc', 'app', 'library', 'OPNsense', 'UnifiFrontend', 'Client.php')
+
+# command path -> expected number of %s placeholders
+EXPECTED_ACTIONS = {
+    'describe': 0, 'registry': 0, 'health': 0,
+    'list': 1, 'get': 2, 'add': 2, 'set': 3, 'delete': 2,
+    'device': 2, 'client': 2, 'raw': 2, 'raw_write': 3,
+    'proxy_start': 0, 'proxy_stop': 0, 'proxy_status': 0, 'proxy_restart': 0,
+    'mcp_start': 0, 'mcp_stop': 0, 'mcp_status': 0, 'mcp_restart': 0,
+}
+
+
+def parse_actions():
+    sections = {}
+    current = None
+    with open(ACTIONS) as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('[') and line.endswith(']'):
+                current = line[1:-1]
+                sections[current] = {}
+                continue
+            if current is None or ':' not in line:
+                raise AssertionError('unparseable action line: %r' % line)
+            key, value = line.split(':', 1)
+            sections[current][key.strip()] = value.strip()
+    return sections
+
+
+def unifi_actions():
+    with open(LIBRARY) as handle:
+        text = handle.read()
+    match = re.search(r'protected static \$actions = \[(.*?)\];', text, re.S)
+    if not match:
+        raise AssertionError('cannot find the action allowlist in Client.php')
+    return re.findall(r"'([a-z_]+)'", match.group(1))
+
+
+class ActionTests(unittest.TestCase):
+    def setUp(self):
+        self.actions = parse_actions()
+
+    def test_expected_actions_present(self):
+        self.assertEqual(sorted(self.actions), sorted(EXPECTED_ACTIONS))
+
+    def test_placeholders_match_arguments(self):
+        for name, expected in EXPECTED_ACTIONS.items():
+            parameters = self.actions[name].get('parameters', '')
+            self.assertEqual(parameters.count('%s'), expected,
+                             '%s declares %d placeholders, expected %d'
+                             % (name, parameters.count('%s'), expected))
+
+    def test_action_fields(self):
+        for name, section in self.actions.items():
+            self.assertIn('command', section, name)
+            self.assertIn('type', section, name)
+            self.assertIn(section['type'], ('script', 'script_output', 'stream_output', 'inline'))
+            self.assertTrue(section['command'].startswith('/'), name)
+
+    def test_commands_exist_in_the_plugin(self):
+        for name, section in self.actions.items():
+            command = section['command'].split(' ')[0]
+            self.assertTrue(command.startswith('/usr/local/opnsense/'),
+                            '%s points outside /usr/local/opnsense: %s' % (name, command))
+            local = os.path.join(SRC, command[len('/usr/local/opnsense/'):])
+            self.assertTrue(os.path.isfile(local),
+                            '%s references %s, which is not in the plugin' % (name, command))
+            mode = os.stat(local).st_mode
+            self.assertTrue(mode & stat.S_IXUSR, '%s is not executable' % local)
+
+    def test_client_allowlist_matches_configd(self):
+        self.assertEqual(sorted(unifi_actions()), sorted(EXPECTED_ACTIONS))
+
+
+class XmlTests(unittest.TestCase):
+    def test_model_is_valid_xml(self):
+        tree = ET.parse(os.path.join(UNIFI, 'UnifiFrontend.xml'))
+        root = tree.getroot()
+        self.assertEqual(root.findtext('mount'), '//OPNsense/UnifiFrontend')
+        self.assertIsNotNone(root.findtext('version'))
+        self.assertTrue(len(root.findall('./items/general/')) >= 5)
+
+    def test_menu_points_at_the_controller(self):
+        tree = ET.parse(os.path.join(UNIFI, 'Menu', 'Menu.xml'))
+        url = tree.getroot().findtext('./Services/UnifiFrontend/Url')
+        self.assertEqual(url, '/ui/unifi-frontend/')
+
+    def test_acl_covers_pages_and_api(self):
+        tree = ET.parse(os.path.join(UNIFI, 'ACL', 'ACL.xml'))
+        patterns = set()
+        for node in tree.getroot().iter('pattern'):
+            patterns.add(node.text)
+        self.assertIn('ui/unifi-frontend/*', patterns)
+        self.assertIn('api/unifi-frontend/*', patterns)
+
+    def test_form_fields_exist_in_the_model(self):
+        model = ET.parse(os.path.join(UNIFI, 'UnifiFrontend.xml')).getroot()
+        known = set()
+        for group in model.find('items'):
+            for field in group:
+                known.add('%s.%s.%s' % ('unifi', group.tag, field.tag))
+        for form in ('general.xml', 'console.xml', 'mcp.xml'):
+            tree = ET.parse(os.path.join(CONTROLLERS, 'forms', form))
+            for field in tree.getroot().findall('field'):
+                field_id = field.findtext('id')
+                self.assertIn(field_id, known, '%s is not in the model' % field_id)
+
+
+class TargetTests(unittest.TestCase):
+    def test_targets_reference_existing_templates(self):
+        with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
+            lines = [line.strip() for line in handle if line.strip()]
+        self.assertTrue(lines)
+        for line in lines:
+            source, target = line.split(':')
+            self.assertTrue(os.path.isfile(os.path.join(TEMPLATE_DIR, source)), source)
+            self.assertTrue(target.startswith('/usr/local/etc/unifi-frontend/'), target)
+
+
+class WiringTests(unittest.TestCase):
+    def test_every_api_url_in_the_view_has_a_controller_action(self):
+        with open(VIEW) as handle:
+            view = handle.read()
+        # settings/get comes from ApiMutableModelControllerBase, not the plugin.
+        inherited = {('settings', 'get')}
+        endpoints = set(re.findall(r"/api/unifi-frontend/([a-z]+)/([a-z]+)", view)) - inherited
+        self.assertTrue(endpoints)
+        for controller, action in sorted(endpoints):
+            path = os.path.join(CONTROLLERS, 'Api', controller.capitalize() + 'Controller.php')
+            self.assertTrue(os.path.isfile(path), 'missing controller for /api/unifi-frontend/%s' % controller)
+            with open(path) as handle:
+                text = handle.read()
+            self.assertIn(action + 'Action', text,
+                          '/api/unifi-frontend/%s/%s has no matching action' % (controller, action))
+
+    def test_widget_files_exist_and_are_wired(self):
+        self.assertTrue(os.path.isfile(WIDGET_JS), 'widget JS missing')
+        self.assertTrue(os.path.isfile(WIDGET_META), 'widget metadata missing')
+        tree = ET.parse(WIDGET_META)
+        root = tree.getroot()
+        node = root.find('unififrontend')
+        self.assertIsNotNone(node)
+        self.assertEqual(node.findtext('filename'), 'UniFiFrontend.js')
+        self.assertEqual(node.findtext('link'), '/ui/unifi-frontend/')
+        acl = ET.parse(os.path.join(UNIFI, 'ACL', 'ACL.xml')).getroot()
+        patterns = {pattern.text for pattern in acl.iter('pattern')}
+        endpoints = {endpoint.text for endpoint in node.iter('endpoint')}
+        self.assertTrue(endpoints)
+        for endpoint in endpoints:
+            self.assertTrue(endpoint.startswith('/api/unifi-frontend/'), endpoint)
+            self.assertIn('api/unifi-frontend/*', patterns,
+                          'widget endpoint %s is not covered by the ACL' % endpoint)
+
+    def test_php_files_are_present(self):
+        for name in ('IndexController.php', 'Api/SettingsController.php',
+                     'Api/ResourcesController.php', 'Api/ConsoleController.php',
+                     'Api/McpController.php'):
+            self.assertTrue(os.path.isfile(os.path.join(CONTROLLERS, name)), name)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

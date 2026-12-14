@@ -1,0 +1,8 @@
+OPNsense plugin that drives an existing UniFi Network Application from the
+firewall GUI. The controller keeps running where it is today (container, VM
+or UniFi OS console); the plugin manages it over its API: device and client
+inventory with actions, WLAN, network, switch-port profile, firewall rule,
+group, RADIUS and port-forward editing, site health and daily stats, an
+embedded console tab served by a Rust TLS proxy daemon, an optional MCP
+server for agents, and a dashboard widget.
+WWW: https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend

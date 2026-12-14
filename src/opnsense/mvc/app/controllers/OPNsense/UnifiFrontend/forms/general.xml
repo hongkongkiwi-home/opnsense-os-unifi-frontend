@@ -1,0 +1,56 @@
+<form>
+    <field>
+        <id>unifi.general.enabled</id>
+        <label>Enable UniFi integration</label>
+        <type>checkbox</type>
+        <help>When disabled the pages stay visible but no controller requests are made.</help>
+    </field>
+    <field>
+        <id>unifi.general.url</id>
+        <label>Controller URL</label>
+        <type>text</type>
+        <help>Base URL of the controller, without a trailing path. Examples: https://unifi.example.lan:8443 for a self-hosted Network Application, https://192.0.2.10 for a UniFi OS console.</help>
+    </field>
+    <field>
+        <id>unifi.general.site</id>
+        <label>Site</label>
+        <type>text</type>
+        <help>Short site name, not the display name. Use "default" unless you run multiple sites.</help>
+    </field>
+    <field>
+        <id>unifi.general.controller_type</id>
+        <label>Controller type</label>
+        <type>dropdown</type>
+        <help>Auto detection tries the UniFi OS endpoints first and falls back to the classic controller paths.</help>
+    </field>
+    <field>
+        <id>unifi.general.api_key</id>
+        <label>API key</label>
+        <type>password</type>
+        <help>Created in the UniFi console under Settings, Control Plane, Integrations. Preferred: it survives controller upgrades and needs no local account.</help>
+    </field>
+    <field>
+        <id>unifi.general.username</id>
+        <label>Local username</label>
+        <type>text</type>
+        <help>Only used when no API key works, and needed for write operations on classic controllers.</help>
+    </field>
+    <field>
+        <id>unifi.general.password</id>
+        <label>Local password</label>
+        <type>password</type>
+        <help>Stored in config.xml like other OPNsense service passwords. Use a dedicated controller account with the permissions you actually need.</help>
+    </field>
+    <field>
+        <id>unifi.general.verify_tls</id>
+        <label>Verify controller certificate</label>
+        <type>checkbox</type>
+        <help>Disable only for a controller with a self-signed certificate you cannot replace.</help>
+    </field>
+    <field>
+        <id>unifi.general.timeout</id>
+        <label>Request timeout (seconds)</label>
+        <type>text</type>
+        <advanced>true</advanced>
+    </field>
+</form>

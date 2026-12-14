@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# Run every offline check for the plugin. Needs python3, php and node.
+# Usage: ./scripts/dev-check.sh
+
+set -eu
+
+cd "$(dirname "$0")/.."
+
+status=0
+
+echo "== php lint"
+if command -v php >/dev/null 2>&1; then
+    for file in $(find src -name '*.php' | sort); do
+        if ! php -l "$file" > /dev/null; then
+            echo "FAIL $file"
+            status=1
+        fi
+    done
+    if [ "$status" -eq 0 ]; then
+        echo "ok"
+    fi
+else
+    echo "skipped: php not installed"
+fi
+
+for suite in tests/test_unifi_api.py tests/test_unifi_frontend_proxy.py tests/test_unifi_mcp.py \
+             tests/test_templates.py tests/test_packaging.py tests/test_view.py; do
+    echo "== $suite"
+    if ! python3 "$suite"; then
+        status=1
+    fi
+done
+
+echo "== proxy daemon"
+if command -v cargo >/dev/null 2>&1; then
+    mkdir -p src/opnsense/scripts/OPNsense/UnifiFrontend
+    if (cd daemon && cargo build --release) && \
+       cp daemon/target/release/unifi-frontend-proxy \
+          src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy && \
+       chmod 0755 src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy; then
+        echo "ok"
+    else
+        echo "FAIL cargo build"
+        status=1
+    fi
+else
+    echo "skipped: cargo not installed (proxy tests need the built binary)"
+fi
+echo "== widget script"
+if command -v node >/dev/null 2>&1; then
+    if node --input-type=module --check < src/opnsense/www/js/widgets/UniFiFrontend.js; then
+        echo "ok"
+    else
+        status=1
+    fi
+else
+    echo "skipped: node not installed"
+fi
+echo "== shell syntax"
+if command -v sh >/dev/null 2>&1; then
+    sh -n src/usr/local/etc/rc.d/unifi_frontend_proxy || status=1
+    sh -n src/usr/local/etc/rc.d/unifi_frontend_mcp || status=1
+    echo "ok"
+fi
+
+if [ "$status" -eq 0 ]; then
+    echo "all checks passed"
+else
+    echo "some checks failed"
+fi
+
+exit "$status"

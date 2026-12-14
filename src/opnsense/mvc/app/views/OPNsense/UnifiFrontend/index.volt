@@ -1,0 +1,609 @@
+{#
+ # Copyright (c) 2026 The os-unifi contributors
+ # All rights reserved.
+ #
+ # Redistribution and use in source and binary forms, with or without
+ # modification, are permitted provided that the following conditions are met:
+ #
+ # 1. Redistributions of source code must retain the above copyright notice,
+ #    this list of conditions and the following disclaimer.
+ #
+ # 2. Redistributions in binary form must reproduce the above copyright
+ #    notice, this list of conditions and the following disclaimer in the
+ #    documentation and/or other materials provided with the distribution.
+ #
+ # THIS SOFTWARE IS PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ # INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+ # AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ # AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY,
+ # OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ # SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ # INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ # POSSIBILITY OF SUCH DAMAGE.
+ #}
+<script>
+$(document).ready(function () {
+    var registry = null;
+    var current = 'devices';
+    var rows = [];
+
+    function showError(error) {
+        var message = (error && error.message) ? error.message : 'Request failed';
+        $('#unifi-alert').removeClass('hidden').text(message);
+    }
+
+    function unwrap(response) {
+        if (!response || response.status !== 'ok') {
+            throw new Error((response && response.message) ? response.message : 'Request failed');
+        }
+        return response.data;
+    }
+
+    function apiGet(path) {
+        return $.ajax({ url: path, type: 'GET', dataType: 'json' }).then(unwrap);
+    }
+
+    function apiPost(path, payload) {
+        return $.ajax({
+            url: path,
+            type: 'POST',
+            contentType: 'application/json',
+            data: JSON.stringify(payload || {}),
+            dataType: 'json'
+        }).then(unwrap);
+    }
+
+    function formatCell(value, type) {
+        if (value === null || value === undefined) {
+            return '';
+        }
+        if (type === 'bool') {
+            return value ? 'yes' : 'no';
+        }
+        if (type === 'epoch' && !isNaN(parseInt(value, 10))) {
+            var at = new Date(parseInt(value, 10) * 1000);
+            return at.toLocaleString();
+        }
+        if (type === 'uptime' && !isNaN(parseInt(value, 10))) {
+            var seconds = parseInt(value, 10);
+            var days = Math.floor(seconds / 86400);
+            var hours = Math.floor((seconds % 86400) / 3600);
+            return days + 'd ' + hours + 'h';
+        }
+        if (Array.isArray(value)) {
+            return value.join(', ');
+        }
+        if (typeof value === 'object') {
+            return JSON.stringify(value);
+        }
+        return String(value);
+    }
+
+    // ---------------------------------------------------------------- status
+
+    function loadStatus() {
+        $('#unifi-status-error').addClass('hidden');
+        apiGet('/api/unifi-frontend/resources/describe').then(function (info) {
+            $('#unifi-describe').empty();
+            var fields = [
+                ['Controller', info.url],
+                ['Authentication', info.mode === 'api-key' ? 'API key' : 'local account'],
+                ['Site', info.site],
+                ['Sites visible', (info.sites || []).join(', ') || 'none reported'],
+                ['Certificate check', info.verify_tls ? 'enabled' : 'disabled']
+            ];
+            fields.forEach(function (pair) {
+                var row = $('<dt>').text(pair[0]);
+                var value = $('<dd>').text(pair[1] === undefined ? '' : pair[1]);
+                $('#unifi-describe').append(row).append(value);
+            });
+        }).catch(function (error) {
+            $('#unifi-status-error').removeClass('hidden').text(error.message);
+        });
+
+        apiGet('/api/unifi-frontend/resources/health').then(function (subsystems) {
+            var body = $('#unifi-health tbody').empty();
+            (subsystems || []).forEach(function (entry) {
+                var row = $('<tr>');
+                row.append($('<td>').text(entry.subsystem || ''));
+                var badge = $('<span class="label">').addClass(entry.status === 'ok' ? 'label-success' : 'label-warning')
+                    .text(entry.status || 'unknown');
+                row.append($('<td>').append(badge));
+                var detail = [];
+                if (entry.num_user !== undefined) { detail.push(entry.num_user + ' clients'); }
+                if (entry.num_ap !== undefined) { detail.push(entry.num_ap + ' APs'); }
+                if (entry.num_switch !== undefined) { detail.push(entry.num_switch + ' switches'); }
+                if (entry.num_adopted !== undefined) { detail.push(entry.num_adopted + ' adopted'); }
+                if (entry.wan_ip) { detail.push('WAN ' + entry.wan_ip); }
+                if (entry.wan_ipv6) { detail.push('WAN6 ' + entry.wan_ipv6); }
+                if (entry.www) { detail.push(entry.www); }
+                row.append($('<td>').text(detail.join(', ')));
+                body.append(row);
+            });
+        }).catch(function (error) {
+            $('#unifi-status-error').removeClass('hidden').text(error.message);
+        });
+    }
+
+    // ----------------------------------------------------------- collections
+
+    function renderResourceTabs() {
+        var nav = $('#unifi-resource-tabs').empty();
+        Object.keys(registry).forEach(function (name) {
+            if (name === 'sites') {
+                return;
+            }
+            var link = $('<a href="#">').attr('data-resource', name).text(registry[name].label);
+            nav.append($('<li>').append(link));
+        });
+        nav.find('a[data-resource="' + current + '"]').parent().addClass('active');
+    }
+
+    function renderTable() {
+        var resource = registry[current];
+        var header = $('<tr>');
+        resource.columns.forEach(function (column) {
+            header.append($('<th>').text(column.label));
+        });
+        header.append($('<th style="width: 12em;">').text('{{ lang._("Actions") }}'));
+        $('#unifi-table thead').empty().append(header);
+
+        var filter = ($('#unifi-filter').val() || '').toLowerCase();
+        var body = $('#unifi-table tbody').empty();
+        var keys = resource.columns.map(function (column) { return column.key; });
+        var shown = 0;
+
+        (rows || []).forEach(function (row) {
+            if (filter) {
+                var haystack = keys.map(function (key) { return formatCell(row[key], 'text'); })
+                    .join(' ').toLowerCase();
+                if (haystack.indexOf(filter) === -1) {
+                    return;
+                }
+            }
+            shown += 1;
+            var tr = $('<tr>');
+            resource.columns.forEach(function (column) {
+                tr.append($('<td>').text(formatCell(row[column.key], column.type)));
+            });
+            var actions = $('<td>').addClass('unifi-actions');
+            if (current === 'devices') {
+                actions.append(rowButton('Restart', 'device', row._id || row.mac, 'restart'));
+                actions.append(rowButton('Locate', 'device', row._id || row.mac, 'locate'));
+                actions.append(rowButton('Upgrade', 'device', row._id || row.mac, 'upgrade'));
+            } else if (current === 'clients') {
+                actions.append(rowButton(row.blocked ? 'Unblock' : 'Block', 'client', row.mac,
+                    row.blocked ? 'unblock-sta' : 'block-sta'));
+                if (!row.blocked) {
+                    actions.append(rowButton('Kick', 'client', row.mac, 'kick-sta'));
+                }
+            }
+            if (!resource.readonly) {
+                actions.append($('<button type="button" class="btn btn-xs btn-default">')
+                    .text('{{ lang._("Edit") }}').on('click', function () { openEditor(row); }));
+            }
+            tr.append(actions);
+            body.append(tr);
+        });
+
+        if (shown === 0) {
+            body.append($('<tr>').append($('<td colspan="99" class="text-muted">')
+                .text('{{ lang._("Nothing to show") }}')));
+        }
+        $('#unifi-count').text(shown + ' / ' + (rows || []).length);
+    }
+
+    function rowButton(label, kind, identifier, command) {
+        return $('<button type="button" class="btn btn-xs btn-default">').text(label).on('click', function () {
+            var url = '/api/unifi-frontend/resources/' + (kind === 'device' ? 'deviceCommand/' : 'clientCommand/')
+                + encodeURIComponent(identifier) + '/' + encodeURIComponent(command);
+            apiPost(url, {}).then(function () {
+                loadCollection();
+            }).catch(showError);
+        });
+    }
+
+    function loadCollection() {
+        var resource = registry[current];
+        if (!resource) {
+            return;
+        }
+        $('#unifi-collection-title').text(resource.label);
+        $('#unifi-new').toggleClass('hidden', !!resource.readonly);
+        $('#unifi-filter').toggleClass('hidden', !!resource.readonly);
+        apiGet('/api/unifi-frontend/resources/search/' + encodeURIComponent(current)).then(function (data) {
+            rows = data || [];
+            renderTable();
+        }).catch(function (error) {
+            rows = [];
+            renderTable();
+            showError(error);
+        });
+    }
+
+    // ---------------------------------------------------------------- editor
+
+    function fieldInput(field, value) {
+        var group = $('<div class="form-group">');
+        var label = $('<label class="col-sm-4 control-label">').text(field);
+        var wrapper = $('<div class="col-sm-8">').attr('data-field', field);
+        if (typeof value === 'boolean') {
+            wrapper.append($('<input type="checkbox" data-field="' + field + '">').prop('checked', value));
+        } else {
+            var text = (value === undefined || value === null) ? '' :
+                (typeof value === 'object' ? JSON.stringify(value) : String(value));
+            wrapper.append($('<input type="text" class="form-control" data-field="' + field + '">').val(text));
+        }
+        return group.append(label).append(wrapper);
+    }
+
+    function openEditor(row) {
+        var resource = registry[current];
+        var identifier = row ? (row._id || row.name) : null;
+        $('#unifi-edit-title').text(row ? '{{ lang._("Edit") }} ' + resource.label
+                                       : '{{ lang._("Create") }} ' + resource.label);
+        $('#unifi-edit').attr('data-id', identifier || '');
+        var body = $('#unifi-edit-body').empty();
+        (resource.fields || []).forEach(function (field) {
+            body.append(fieldInput(field, row ? row[field] : ''));
+        });
+        if (!resource.fields || resource.fields.length === 0) {
+            body.append($('<p class="text-muted">').text('{{ lang._("This object has no editable fields yet.") }}'));
+        }
+        $('#unifi-edit').modal('show');
+    }
+
+    function collectPayload() {
+        var payload = {};
+        $('#unifi-edit-body').find('[data-field]').each(function () {
+            if (this.tagName !== 'INPUT') {
+                return;
+            }
+            var name = $(this).attr('data-field');
+            var value;
+            if ($(this).attr('type') === 'checkbox') {
+                value = $(this).is(':checked');
+            } else {
+                value = $(this).val();
+                if (value === '') {
+                    return;
+                }
+                if (value === 'true') { value = true; }
+                else if (value === 'false') { value = false; }
+            }
+            payload[name] = value;
+        });
+        return payload;
+    }
+
+    function saveEditor() {
+        var identifier = $('#unifi-edit').attr('data-id');
+        var url = identifier
+            ? '/api/unifi-frontend/resources/set/' + encodeURIComponent(current) + '/' + encodeURIComponent(identifier)
+            : '/api/unifi-frontend/resources/add/' + encodeURIComponent(current);
+        apiPost(url, collectPayload()).then(function () {
+            $('#unifi-edit').modal('hide');
+            loadCollection();
+        }).catch(showError);
+    }
+
+    function deleteCurrent() {
+        var identifier = $('#unifi-edit').attr('data-id');
+        if (!identifier || !window.confirm('{{ lang._("Delete this object from the controller?") }}')) {
+            return;
+        }
+        apiPost('/api/unifi-frontend/resources/delete/' + encodeURIComponent(current) + '/' + encodeURIComponent(identifier), {})
+            .then(function () {
+                $('#unifi-edit').modal('hide');
+                loadCollection();
+            }).catch(showError);
+    }
+
+    // --------------------------------------------------------------- console
+
+    function loadConsole() {
+        apiGet('/api/unifi-frontend/console/status').then(function (status) {
+            var frame = $('#unifi-console-frame');
+            if (status.running && status.url) {
+                if (frame.attr('src') !== status.url) {
+                    frame.attr('src', status.url);
+                }
+                frame.removeClass('hidden');
+                $('#unifi-console-open').attr('href', status.url).removeClass('hidden');
+                $('#unifi-console-note').addClass('hidden');
+                $('#unifi-console-start').addClass('hidden');
+                $('#unifi-console-stop').removeClass('hidden');
+            } else {
+                frame.addClass('hidden').removeAttr('src');
+                $('#unifi-console-open').addClass('hidden');
+                $('#unifi-console-start').removeClass('hidden');
+                $('#unifi-console-stop').addClass('hidden');
+                $('#unifi-console-note').removeClass('hidden')
+                    .text(status.message || '{{ lang._("The console proxy is not running.") }}');
+            }
+            $('#unifi-console-state').text(status.running ? '{{ lang._("running") }}' : '{{ lang._("stopped") }}');
+        }).catch(showError);
+    }
+
+    function consoleAction(action) {
+        apiPost('/api/unifi-frontend/console/' + action, {}).then(function () {
+            loadConsole();
+        }).catch(showError);
+    }
+
+    // -------------------------------------------------------------------- mcp
+
+    function loadMcp() {
+        apiGet('/api/unifi-frontend/mcp/status').then(function (status) {
+            $('#unifi-mcp-state').text(status.running ? '{{ lang._("running") }}' : '{{ lang._("stopped") }}');
+            $('#unifi-mcp-endpoint').text(status.endpoint || '');
+            $('#unifi-mcp-note').toggleClass('hidden', status.enabled && status.running)
+                .text(status.message || '');
+            $('#unifi-mcp-start').toggleClass('hidden', status.running);
+            $('#unifi-mcp-stop').toggleClass('hidden', !status.running);
+        }).catch(showError);
+    }
+
+    function mcpAction(action) {
+        apiPost('/api/unifi-frontend/mcp/' + action, {}).then(function () {
+            loadMcp();
+        }).catch(showError);
+    }
+
+    // ----------------------------------------------------------------- wiring
+
+    $('#unifi-tabs a').on('click', function (event) {
+        event.preventDefault();
+        $(this).tab('show');
+        var target = $(this).attr('data-target');
+        if (target === '#tab-status') { loadStatus(); }
+        if (target === '#tab-collections') { loadCollection(); }
+        if (target === '#tab-console') { loadConsole(); }
+    });
+
+    $('#unifi-filter').on('input', renderTable);
+    $('#unifi-refresh').on('click', loadCollection);
+    $('#unifi-new').on('click', function () { openEditor(null); });
+    $('#unifi-edit-save').on('click', saveEditor);
+    $('#unifi-edit-delete').on('click', deleteCurrent);
+    $('#unifi-console-start').on('click', function () { consoleAction('start'); });
+    $('#unifi-console-stop').on('click', function () { consoleAction('stop'); });
+    $('#unifi-console-restart').on('click', function () { consoleAction('restart'); });
+    $('#unifi-status-refresh').on('click', loadStatus);
+
+    $('#unifi-test-connection').on('click', function () {
+        apiGet('/api/unifi-frontend/settings/test').then(function (info) {
+            $('#unifi-test-result').removeClass('hidden').text(
+                'OK: authenticated with ' + (info.mode === 'api-key' ? 'an API key' : 'a local account'));
+        }).catch(function (error) {
+            $('#unifi-test-result').removeClass('hidden').text(error.message);
+        });
+    });
+
+    $('#save-general').on('click', function () {
+        saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_general', function () {
+            loadStatus();
+        });
+    });
+    $('#save-console').on('click', function () {
+        saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_console', function () {
+            loadConsole();
+        });
+    });
+    $('#save-mcp').on('click', function () {
+        saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_mcp', function () {
+            loadMcp();
+        });
+    });
+    $('#mcp-rotate').on('click', function () {
+        apiPost('/api/unifi-frontend/mcp/rotate', {}).then(function () {
+            mapDataToFormUI({ frm_mcp: '/api/unifi-frontend/settings/get' });
+            loadMcp();
+        }).catch(showError);
+    });
+    $('#unifi-mcp-start').on('click', function () { mcpAction('start'); });
+    $('#unifi-mcp-stop').on('click', function () { mcpAction('stop'); });
+    $('#unifi-mcp-restart').on('click', function () { mcpAction('restart'); });
+
+    mapDataToFormUI({
+        frm_general: '/api/unifi-frontend/settings/get',
+        frm_console: '/api/unifi-frontend/settings/get',
+        frm_mcp: '/api/unifi-frontend/settings/get'
+    }).done(function () {
+        loadStatus();
+        loadMcp();
+    });
+
+    apiGet('/api/unifi-frontend/resources/registry').then(function (data) {
+        registry = data;
+        renderResourceTabs();
+        $('#unifi-resource-tabs').on('click', 'a', function (event) {
+            event.preventDefault();
+            current = $(this).attr('data-resource');
+            $('#unifi-resource-tabs li').removeClass('active');
+            $(this).parent().addClass('active');
+            loadCollection();
+        });
+    }).catch(showError);
+});
+</script>
+
+<div class="alert alert-danger hidden" role="alert" id="unifi-alert"></div>
+
+<div class="content-box">
+    <ul class="nav nav-tabs" id="unifi-tabs" role="tablist">
+        <li role="presentation" class="active">
+            <a href="#tab-status" data-target="#tab-status" aria-controls="tab-status" role="tab" data-toggle="tab">
+                <i class="fa fa-heartbeat fa-fw"></i> {{ lang._('Status') }}
+            </a>
+        </li>
+        <li role="presentation">
+            <a href="#tab-collections" data-target="#tab-collections" aria-controls="tab-collections" role="tab" data-toggle="tab">
+                <i class="fa fa-list fa-fw"></i> {{ lang._('Objects') }}
+            </a>
+        </li>
+        <li role="presentation">
+            <a href="#tab-console" data-target="#tab-console" aria-controls="tab-console" role="tab" data-toggle="tab">
+                <i class="fa fa-desktop fa-fw"></i> {{ lang._('Console') }}
+            </a>
+        </li>
+        <li role="presentation">
+            <a href="#tab-settings" data-target="#tab-settings" aria-controls="tab-settings" role="tab" data-toggle="tab">
+                <i class="fa fa-cogs fa-fw"></i> {{ lang._('Settings') }}
+            </a>
+        </li>
+    </ul>
+
+    <div class="tab-content" style="padding-top: 15px;">
+        <div role="tabpanel" class="tab-pane active" id="tab-status">
+            <div class="alert alert-danger hidden" id="unifi-status-error"></div>
+            <table class="table table-condensed" id="unifi-describe"></table>
+            <div class="row">
+                <div class="col-md-12">
+                    <h4>{{ lang._('Site health') }}
+                        <button type="button" class="btn btn-xs btn-default" id="unifi-status-refresh">
+                            <i class="fa fa-refresh fa-fw"></i>
+                        </button>
+                    </h4>
+                    <table class="table table-striped table-condensed" id="unifi-health">
+                        <thead>
+                            <tr>
+                                <th>{{ lang._('Subsystem') }}</th>
+                                <th>{{ lang._('Status') }}</th>
+                                <th>{{ lang._('Details') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div role="tabpanel" class="tab-pane" id="tab-collections">
+            <div class="row">
+                <div class="col-md-3">
+                    <ul class="nav nav-pills nav-stacked" id="unifi-resource-tabs"></ul>
+                </div>
+                <div class="col-md-9">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h4 id="unifi-collection-title"></h4>
+                        </div>
+                        <div class="col-md-6 text-right">
+                            <span class="text-muted" id="unifi-count" style="margin-right: 1em;"></span>
+                            <input type="text" class="form-control input-sm" id="unifi-filter"
+                                   placeholder="{{ lang._('Filter') }}" style="display: inline-block; width: 12em;">
+                            <button type="button" class="btn btn-sm btn-default" id="unifi-refresh">
+                                <i class="fa fa-refresh fa-fw"></i>
+                            </button>
+                            <button type="button" class="btn btn-sm btn-primary hidden" id="unifi-new">
+                                <i class="fa fa-plus fa-fw"></i> {{ lang._('New') }}
+                            </button>
+                        </div>
+                    </div>
+                    <table class="table table-striped table-condensed" id="unifi-table">
+                        <thead></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div role="tabpanel" class="tab-pane" id="tab-console">
+            <p>
+                {{ lang._('Proxy state') }}: <b id="unifi-console-state"></b>
+                <button type="button" class="btn btn-xs btn-primary" id="unifi-console-start">
+                    <i class="fa fa-play fa-fw"></i> {{ lang._('Start') }}
+                </button>
+                <button type="button" class="btn btn-xs btn-default hidden" id="unifi-console-stop">
+                    <i class="fa fa-stop fa-fw"></i> {{ lang._('Stop') }}
+                </button>
+                <button type="button" class="btn btn-xs btn-default" id="unifi-console-restart">
+                    <i class="fa fa-repeat fa-fw"></i> {{ lang._('Restart') }}
+                </button>
+                <a href="#" target="_blank" rel="noopener" class="btn btn-xs btn-default hidden" id="unifi-console-open">
+                    {{ lang._('Open in a new tab') }} <i class="fa fa-external-link fa-fw"></i>
+                </a>
+            </p>
+            <div class="alert alert-info" id="unifi-console-note">
+                {{ lang._('The console proxy re-serves the controller UI from this firewall so it can be framed here. Enable it under Settings, then start it.') }}
+            </div>
+            <iframe id="unifi-console-frame" class="hidden" src=""
+                    style="width: 100%; height: 78vh; border: 1px solid #ccc; border-radius: 4px;"></iframe>
+        </div>
+
+        <div role="tabpanel" class="tab-pane" id="tab-settings">
+            <div class="alert alert-info hidden" id="unifi-test-result"></div>
+            <h4>{{ lang._('Controller connection') }}</h4>
+            {{ partial("layout_partials/base_form", ['fields': generalForm, 'id': 'frm_general']) }}
+            <div class="col-md-12" style="margin-bottom: 20px;">
+                <button class="btn btn-primary" id="save-general" type="button">
+                    <b>{{ lang._('Save') }}</b>
+                </button>
+                <button class="btn btn-default" id="unifi-test-connection" type="button">
+                    {{ lang._('Test connection') }}
+                </button>
+            </div>
+
+            <h4>{{ lang._('Embedded console') }}</h4>
+            {{ partial("layout_partials/base_form", ['fields': consoleForm, 'id': 'frm_console']) }}
+            <div class="col-md-12" style="margin-bottom: 20px;">
+                <button class="btn btn-primary" id="save-console" type="button">
+                    <b>{{ lang._('Save') }}</b>
+                </button>
+            </div>
+
+            <h4>{{ lang._('MCP server') }}</h4>
+            <p>
+                {{ lang._('Server state') }}: <b id="unifi-mcp-state"></b>
+                <span class="text-muted" id="unifi-mcp-endpoint" style="margin-left: 1em;"></span>
+                <button type="button" class="btn btn-xs btn-primary" id="unifi-mcp-start">
+                    <i class="fa fa-play fa-fw"></i> {{ lang._('Start') }}
+                </button>
+                <button type="button" class="btn btn-xs btn-default hidden" id="unifi-mcp-stop">
+                    <i class="fa fa-stop fa-fw"></i> {{ lang._('Stop') }}
+                </button>
+                <button type="button" class="btn btn-xs btn-default" id="unifi-mcp-restart">
+                    <i class="fa fa-repeat fa-fw"></i> {{ lang._('Restart') }}
+                </button>
+                <button type="button" class="btn btn-xs btn-default" id="mcp-rotate">
+                    <i class="fa fa-key fa-fw"></i> {{ lang._('Rotate token') }}
+                </button>
+            </p>
+            <div class="alert alert-info" id="unifi-mcp-note">
+                {{ lang._('The MCP server lets AI agents drive the controller through the same resources as this page. Enable it here, then start it; clients connect to the endpoint above with the bearer token.') }}
+            </div>
+            {{ partial("layout_partials/base_form", ['fields': mcpForm, 'id': 'frm_mcp']) }}
+            <div class="col-md-12" style="margin-bottom: 20px;">
+                <button class="btn btn-primary" id="save-mcp" type="button">
+                    <b>{{ lang._('Save') }}</b>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="unifi-edit" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+                <h4 class="modal-title" id="unifi-edit-title"></h4>
+            </div>
+            <div class="modal-body">
+                <form class="form-horizontal" id="unifi-edit-body"></form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-danger pull-left" id="unifi-edit-delete">
+                    {{ lang._('Delete') }}
+                </button>
+                <button type="button" class="btn btn-default" data-dismiss="modal">{{ lang._('Cancel') }}</button>
+                <button type="button" class="btn btn-primary" id="unifi-edit-save">{{ lang._('Save') }}</button>
+            </div>
+        </div>
+    </div>
+</div>

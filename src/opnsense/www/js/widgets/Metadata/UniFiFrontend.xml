@@ -1,0 +1,25 @@
+<metadata>
+    <unififrontend>
+        <filename>UniFiFrontend.js</filename>
+        <link>/ui/unifi-frontend/</link>
+        <endpoints>
+            <endpoint>/api/unifi-frontend/resources/describe</endpoint>
+            <endpoint>/api/unifi-frontend/resources/health</endpoint>
+            <endpoint>/api/unifi-frontend/console/status</endpoint>
+            <endpoint>/api/unifi-frontend/mcp/status</endpoint>
+        </endpoints>
+        <translations>
+            <title>UniFi Frontend</title>
+            <controller>Controller</controller>
+            <auth>Authentication</auth>
+            <devices>Adopted devices</devices>
+            <clients>Clients</clients>
+            <aps>Access points</aps>
+            <switches>Switches</switches>
+            <proxy>Console proxy</proxy>
+            <mcp>MCP server</mcp>
+            <running>Running</running>
+            <stopped>Stopped</stopped>
+        </translations>
+    </unififrontend>
+</metadata>

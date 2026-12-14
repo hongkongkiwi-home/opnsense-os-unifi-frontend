@@ -1,0 +1,15 @@
+{%- if OPNsense is defined and OPNsense.UnifiFrontend is defined and OPNsense.UnifiFrontend.general is defined -%}
+{%- set g = OPNsense.UnifiFrontend.general -%}
+{%- else -%}
+{%- set g = {} -%}
+{%- endif -%}
+{
+    "url": {{ (g.get('url', '') or '')|trim|trim('/')|tojson }},
+    "site": {{ (g.get('site', 'default') or 'default')|tojson }},
+    "api_key": {{ (g.get('api_key', '') or '')|tojson }},
+    "username": {{ (g.get('username', '') or '')|tojson }},
+    "password": {{ (g.get('password', '') or '')|tojson }},
+    "controller_type": {{ (g.get('controller_type', 'auto') or 'auto')|replace('_', '-')|tojson }},
+    "verify_tls": {% if (g.get('verify_tls', '1') or '0') == '1' %}true{% else %}false{% endif %},
+    "timeout": {{ (g.get('timeout', '20') or '20')|int }}
+}

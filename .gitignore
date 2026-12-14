@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+work/
+.freebuff/
+target/
+dist/
+*.pid
+.freebsd-sysroot/
+src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
+.venv/

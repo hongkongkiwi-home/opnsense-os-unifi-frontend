@@ -1,0 +1,45 @@
+#!/bin/sh
+# Uninstall os-unifi-frontend from an OPNsense box (run as root).
+# Stops both daemons, removes plugin files, config and state.
+set -eu
+echo "==> Stopping the console proxy and MCP server..."
+if [ -x /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy ]; then
+    /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy stop \
+        --config /usr/local/etc/unifi-frontend/proxy.json \
+        --pidfile /var/run/unifi_frontend_proxy.pid >/dev/null 2>&1 || true
+fi
+if [ -x /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_frontend_mcp.py ]; then
+    /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_frontend_mcp.py stop \
+        --config /usr/local/etc/unifi-frontend/mcp.json \
+        --pidfile /var/run/unifi_frontend_mcp.pid >/dev/null 2>&1 || true
+fi
+
+echo "==> Removing plugin files..."
+rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/mvc/app/controllers/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/mvc/app/models/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/mvc/app/views/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/mvc/app/library/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/service/conf/actions.d/actions_unifi_frontend.conf \
+       /usr/local/opnsense/service/templates/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/www/js/widgets/UniFiFrontend.js \
+       /usr/local/opnsense/www/js/widgets/Metadata/UniFiFrontend.xml \
+       /usr/local/etc/rc.d/unifi_frontend_proxy \
+       /usr/local/etc/rc.d/unifi_frontend_mcp \
+       /var/run/unifi_frontend_proxy.pid \
+       /var/run/unifi_frontend_mcp.pid \
+       /var/log/unifi_frontend_proxy.log \
+       /var/log/unifi_frontend_mcp.log
+
+echo "==> Removing config and state..."
+rm -rf /usr/local/etc/unifi-frontend /var/db/unifi-frontend
+
+echo "==> Reloading services..."
+if [ -f /usr/local/etc/rc.d/configd ]; then
+    /usr/local/etc/rc.d/configd restart
+fi
+rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
+if [ -f /usr/local/etc/rc.configure_plugins ]; then
+    /usr/local/etc/rc.configure_plugins POST_DEINSTALL
+fi
+echo "==> Uninstalled. The UniFi controller itself was not touched."

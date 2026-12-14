@@ -1,0 +1,10 @@
+<menu>
+    <Services>
+        <UnifiFrontend>
+            <Visible>True</Visible>
+            <SortOrder>95</SortOrder>
+            <Description>UniFi Frontend</Description>
+            <Url>/ui/unifi-frontend/</Url>
+        </UnifiFrontend>
+    </Services>
+</menu>

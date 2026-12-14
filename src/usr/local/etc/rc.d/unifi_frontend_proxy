@@ -1,0 +1,32 @@
+#!/bin/sh
+
+# PROVIDE: unifi_proxy
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+#
+# Console proxy for the os-unifi plugin. The plugin starts and stops it from
+# the UniFi page; enable it at boot with:
+#
+#   sysrc unifi_frontend_proxy_enable=YES
+#
+# The proxy itself refuses to start when the console proxy is disabled in the
+# plugin settings, so this switch cannot expose a port nobody asked for.
+#
+
+. /etc/rc.subr
+
+name="unifi_frontend_proxy"
+rcvar="unifi_frontend_proxy_enable"
+
+load_rc_config $name
+
+: ${unifi_frontend_proxy_enable:="NO"}
+
+command="/usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy"
+command_args="start --config /usr/local/etc/unifi-frontend/proxy.json --pidfile /var/run/unifi_frontend_proxy.pid --logfile /var/log/unifi_frontend_proxy.log"
+pidfile="/var/run/unifi_frontend_proxy.pid"
+
+status_cmd="${command} status --config /usr/local/etc/unifi-frontend/proxy.json --pidfile ${pidfile}"
+
+run_rc_command "$1"

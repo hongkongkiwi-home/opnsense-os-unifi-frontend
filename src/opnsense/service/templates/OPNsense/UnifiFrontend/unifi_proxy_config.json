@@ -1,0 +1,19 @@
+{%- if OPNsense is defined and OPNsense.UnifiFrontend is defined -%}
+{%- set c = OPNsense.UnifiFrontend.console if OPNsense.UnifiFrontend.console is defined else {} -%}
+{%- set g = OPNsense.UnifiFrontend.general if OPNsense.UnifiFrontend.general is defined else {} -%}
+{%- else -%}
+{%- set c = {} -%}
+{%- set g = {} -%}
+{%- endif -%}
+{%- set managed_tls = (c.get('use_webgui_cert', '1') or '1') == '1' -%}
+{
+    "enabled": {% if (c.get('enabled', '0') or '0') == '1' %}true{% else %}false{% endif %},
+    "listen": {{ (c.get('listen', '0.0.0.0') or '0.0.0.0')|tojson }},
+    "port": {{ (c.get('port', '8200') or '8200')|int }},
+    "upstream": {{ (g.get('url', '') or '')|trim|trim('/')|tojson }},
+    "verify_upstream": {% if (c.get('verify_upstream', '0') or '0') == '1' %}true{% else %}false{% endif %},
+    "cert": {{ ('/usr/local/etc/unifi-frontend/tls.crt' if managed_tls else (c.get('cert', '') or ''))|tojson }},
+    "key": {{ ('/usr/local/etc/unifi-frontend/tls.key' if managed_tls else (c.get('key', '') or ''))|tojson }},
+    "allow_plain": false,
+    "allow_cidrs": [{% for cidr in ((c.get('allow_cidrs', '') or '').split(',')) if cidr.strip() %}{{ cidr.strip()|tojson }}{% if not loop.last %}, {% endif %}{% endfor %}]
+}

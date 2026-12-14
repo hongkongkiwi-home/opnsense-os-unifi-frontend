@@ -1,0 +1,14 @@
+{%- if OPNsense is defined and OPNsense.UnifiFrontend is defined -%}
+{%- set m = OPNsense.UnifiFrontend.mcp if OPNsense.UnifiFrontend.mcp is defined else {} -%}
+{%- else -%}
+{%- set m = {} -%}
+{%- endif -%}
+{
+    "enabled": {% if (m.get('enabled', '0') or '0') == '1' %}true{% else %}false{% endif %},
+    "listen": {{ (m.get('listen', '127.0.0.1') or '127.0.0.1')|tojson }},
+    "port": {{ (m.get('port', '8201') or '8201')|int }},
+    "read_only": {% if (m.get('read_only', '0') or '0') == '1' %}true{% else %}false{% endif %},
+    "token": {{ (m.get('token', '') or '')|tojson }},
+    "controller_config": "/usr/local/etc/unifi-frontend/config.json",
+    "allow_cidrs": [{% for cidr in ((m.get('allow_cidrs', '') or '').split(',')) if cidr.strip() %}{{ cidr.strip()|tojson }}{% if not loop.last %}, {% endif %}{% endfor %}]
+}

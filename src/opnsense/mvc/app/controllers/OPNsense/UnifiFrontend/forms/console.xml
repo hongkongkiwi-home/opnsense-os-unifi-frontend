@@ -1,0 +1,54 @@
+<form>
+    <field>
+        <id>unifi.console.enabled</id>
+        <label>Enable console proxy</label>
+        <type>checkbox</type>
+        <help>Runs a small TLS proxy on the firewall so the real UniFi UI can be framed inside OPNsense. Without it the Console tab only links out to the controller.</help>
+    </field>
+    <field>
+        <id>unifi.console.port</id>
+        <label>Listen port</label>
+        <type>port</type>
+        <help>Pick a port you are not using elsewhere on the firewall. The same port is used for the iframe URL and for direct browsing.</help>
+    </field>
+    <field>
+        <id>unifi.console.listen</id>
+        <label>Listen address</label>
+        <type>text</type>
+        <help>0.0.0.0 listens on every interface. Narrow this to the LAN address if the WebGUI is only reachable from one network.</help>
+    </field>
+    <field>
+        <id>unifi.console.use_webgui_cert</id>
+        <label>Reuse the WebGUI certificate</label>
+        <type>checkbox</type>
+        <help>Exports the certificate selected under System, Settings, Administration to the plugin directory when the proxy starts. Re-export happens on every start, so certificate renewals are picked up by restarting the proxy.</help>
+    </field>
+    <field>
+        <id>unifi.console.cert</id>
+        <label>Certificate path</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Absolute path to a PEM certificate, used when the WebGUI certificate is not reused.</help>
+    </field>
+    <field>
+        <id>unifi.console.key</id>
+        <label>Key path</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Absolute path to the matching PEM private key.</help>
+    </field>
+    <field>
+        <id>unifi.console.verify_upstream</id>
+        <label>Verify the controller certificate</label>
+        <type>checkbox</type>
+        <advanced>true</advanced>
+        <help>Most controllers present a self-signed certificate. Leave this off unless the controller uses a certificate the firewall trusts.</help>
+    </field>
+    <field>
+        <id>unifi.console.allow_cidrs</id>
+        <label>Allowed source networks</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Optional comma separated CIDR list, for example 10.0.0.0/8,192.168.10.0/24. Empty means any source that can reach the port, so pair it with a firewall rule.</help>
+    </field>
+</form>

@@ -1,0 +1,23 @@
+[package]
+name = "unifi-frontend-proxy"
+version = "1.0.0"
+edition = "2021"
+description = "TLS front door for the UniFi controller UI, used by the OPNsense os-unifi plugin"
+license = "BSD-2-Clause"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "signal"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12", "std", "logging"] }
+rustls-pemfile = "2"
+rustls-native-certs = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

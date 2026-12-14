@@ -1,0 +1,17 @@
+# Build outputs, caches and local state excluded from AI indexing
+dist/
+target/
+daemon/target/
+work/
+.freebuff/
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+*.pkg
+*.txz
+*.pid
+*.log
+*.bak
+.DS_Store

@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Shared fake UniFi controller for the offline suites.
+
+Serves both surfaces the plugin talks to:
+  * the classic API (session mode) under /api/..., including the generic
+    REST stores the resource registry writes to, and
+  * the integration API (api-key mode) under /proxy/network/integration/v1.
+
+test_unifi_api.py and test_unifi_mcp.py both run against this, so the MCP
+server is verified through the exact same controller behaviour as the
+plugin helper.
+"""
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class ControllerState(object):
+    def __init__(self):
+        self.api_key = 'good-key'
+        self.logins = 0
+        self.requests = []
+        self.wlans = [{'_id': 'w1', 'name': 'home'}]
+        self.devices = [{'_id': 'd1', 'name': 'ap-1', 'model': 'U7PG2', 'state': 1}]
+        self.sites = [{'name': 'default', 'desc': 'Default'}]
+        self.last_write = None
+        self.last_query = ''
+        self.send_csrf = True
+        self.site_settings = [{'_id': 'site-1', 'name': 'default'}]
+        # Generic classic-API stores the resource registry writes to.
+        self.rest_stores = {
+            'firewallgroup': [{'_id': 'fg1', 'name': 'lan-clients',
+                                'group_type': 'address-group',
+                                'group_members': ['10.0.0.5']}],
+            'portforward': [{'_id': 'pf1', 'name': 'web', 'enabled': True,
+                             'proto': 'tcp', 'dst': 'any', 'dst_port': '8080',
+                             'fwd': '10.0.0.5', 'fwd_port': '80'}],
+            'user': [{'_id': 'u1', 'name': 'laptop', 'hostname': 'laptop',
+                      'mac': 'aa:bb:cc:00:00:01', 'blocked': False,
+                      'use_fixedip': False, 'fixed_ip_addresses': []}],
+        }
+        self.admins = [{'_id': 'a1', 'name': 'admin', 'email': 'admin@lab.lan',
+                        'role': 'superadmin'}]
+        self.rogue_aps = [{'ssid': 'nextdoor', 'bssid': 'de:ad:be:ef:00:01',
+                           'signal': -70, 'band': '5g', 'security': 'WPA2'}]
+        self.daily_stats = [{'xtime': 1700000000, 'wan_rx_bytes': 1000,
+                             'wan_tx_bytes': 500, 'num_sta': 3}]
+        self.integration_devices = [{'id': 'd1', 'name': 'ap-1',
+                                     'mac': 'aa:bb:cc:dd:ee:01',
+                                     'model': 'U7PG2'}]
+        self.integration_clients = [{'id': 'c1', 'name': 'phone',
+                                     'mac': 'aa:bb:cc:dd:ee:02'}]
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *args):
+        pass
+
+    # -- helpers -----------------------------------------------------------
+    def _send(self, status, payload, headers=None):
+        body = json.dumps(payload).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        length = int(self.headers.get('Content-Length') or 0)
+        if not length:
+            return None
+        return json.loads(self.rfile.read(length).decode('utf-8'))
+
+    def _path(self):
+        path = self.path.split('?', 1)[0]
+        if path.startswith('/proxy/network/api/'):
+            path = '/api/' + path[len('/proxy/network/api/'):]
+        return path
+
+    def _query(self):
+        return self.path.split('?', 1)[1] if '?' in self.path else ''
+
+    def _authorized(self):
+        cookie = self.headers.get('Cookie') or ''
+        return 'TOKEN=abc' in cookie
+
+    # -- verbs -------------------------------------------------------------
+    def do_GET(self):
+        self._dispatch('GET')
+
+    def do_POST(self):
+        self._dispatch('POST')
+
+    def do_PUT(self):
+        self._dispatch('PUT')
+
+    def do_DELETE(self):
+        self._dispatch('DELETE')
+
+    def _dispatch(self, method):
+        state = self.server.state
+        path = self._path()
+        body = self._body() if method in ('POST', 'PUT') else None
+        state.requests.append((method, path, dict(self.headers)))
+        state.last_query = self._query()
+        if path.startswith('/proxy/network/integration/v1'):
+            if self.headers.get('X-API-KEY') != state.api_key:
+                return self._send(401, {'message': 'invalid API key'})
+            if path.endswith('/sites'):
+                return self._send(200, {'data': state.sites, 'totalCount': 1})
+            if path == '/proxy/network/integration/v1/sites/default/devices':
+                return self._send(200, {'data': state.integration_devices,
+                                        'totalCount': 1})
+            if path == '/proxy/network/integration/v1/sites/default/clients':
+                return self._send(200, {'data': state.integration_clients,
+                                        'totalCount': 1})
+            return self._send(404, {'message': 'not found'})
+        if path == '/api/auth/login' and method == 'POST':
+            state.logins += 1
+            if body != {'username': 'admin', 'password': 'secret'}:
+                return self._send(400, {'meta': {'rc': 'error', 'msg': 'bad credentials'}})
+            headers = {'Set-Cookie': 'TOKEN=abc; Path=/; HttpOnly'}
+            if state.send_csrf:
+                headers['X-CSRF-Token'] = 'tok-1'
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': []}, headers)
+        if not self._authorized():
+            return self._send(401, {'meta': {'rc': 'error', 'msg': 'api.err.LoginRequired'}})
+        if method != 'GET' and self.headers.get('X-CSRF-Token') != 'tok-1':
+            return self._send(403, {'meta': {'rc': 'error', 'msg': 'api.err.InvalidCSRF'}})
+        if path == '/api/self/sites':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.sites})
+        if path == '/api/s/default/stat/device':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.devices})
+        if path == '/api/s/default/stat/health':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
+                {'subsystem': 'wan', 'status': 'ok', 'num_adopted': 2}]})
+        if path == '/api/s/default/rest/wlanconf':
+            if method == 'GET':
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.wlans})
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            created = dict(body or {}, _id='w2')
+            state.wlans.append(created)
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [created]})
+        if path.startswith('/api/s/default/rest/wlanconf/'):
+            identifier = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            if method == 'DELETE':
+                state.wlans = [w for w in state.wlans if w.get('_id') != identifier]
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
+            updated = dict(body or {}, _id=identifier)
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [updated]})
+        # Generic classic REST stores: firewallgroup, portforward, user.
+        for store_name, items in state.rest_stores.items():
+            base = '/api/s/default/rest/%s' % store_name
+            if path == base:
+                if method == 'GET':
+                    return self._send(200, {'meta': {'rc': 'ok'}, 'data': items})
+                state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+                created = dict(body or {}, _id=store_name + '-new')
+                items.append(created)
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': [created]})
+            if path.startswith(base + '/'):
+                identifier = path[len(base) + 1:]
+                state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+                if method == 'DELETE':
+                    remaining = [item for item in items
+                                 if item.get('_id') != identifier]
+                    state.rest_stores[store_name] = remaining
+                    return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
+                updated = dict(body or {}, _id=identifier)
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': [updated]})
+        if path == '/api/s/default/rest/admin':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.admins})
+        if path == '/api/s/default/stat/rogueap':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.rogue_aps})
+        if path == '/api/s/default/stat/report/daily.site':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.daily_stats,
+                                    'query': self._query()})
+        if path == '/api/s/default/get/site':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.site_settings})
+        if path == '/api/s/default/set/site':
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [body]})
+        if path in ('/api/s/default/cmd/stamgr', '/api/s/default/cmd/devmgr'):
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
+        return self._send(404, {'meta': {'rc': 'error', 'msg': 'not found'}})
+
+
+def start():
+    """Serve the fake controller on 127.0.0.1; returns (server, base_url)."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.state = ControllerState()
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, 'http://127.0.0.1:%d' % server.server_address[1]
+
+
+class ControllerTestCase(unittest.TestCase):
+    """Base class wiring a fake controller into every test."""
+
+    def setUp(self):
+        self.server, self.base = start()
+        self.state_dir = None
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()

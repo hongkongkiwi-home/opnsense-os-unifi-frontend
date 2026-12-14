@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<model>
+    <mount>//OPNsense/UnifiFrontend</mount>
+    <version>1.1.0</version>
+    <description>UniFi controller frontend</description>
+    <items>
+        <general>
+            <enabled type="BooleanField">
+                <default>1</default>
+                <Required>Y</Required>
+            </enabled>
+            <url type="TextField">
+                <Required>Y</Required>
+                <mask>/^https?:\/\/[^\s]+$/</mask>
+                <ValidationMessage>The controller URL must look like https://unifi.example.lan:8443</ValidationMessage>
+            </url>
+            <site type="TextField">
+                <default>default</default>
+                <Required>Y</Required>
+                <mask>/^[A-Za-z0-9_-]{1,64}$/</mask>
+            </site>
+            <controller_type type="OptionField">
+                <default>auto</default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <auto>Auto detect</auto>
+                    <unifi_os>UniFi OS console</unifi_os>
+                    <classic>Self-hosted Network Application</classic>
+                </OptionValues>
+            </controller_type>
+            <api_key type="TextField">
+                <Required>N</Required>
+            </api_key>
+            <username type="TextField">
+                <Required>N</Required>
+            </username>
+            <password type="TextField">
+                <Required>N</Required>
+            </password>
+            <verify_tls type="BooleanField">
+                <default>1</default>
+                <Required>Y</Required>
+            </verify_tls>
+            <timeout type="IntegerField">
+                <default>20</default>
+                <MinimumValue>3</MinimumValue>
+                <MaximumValue>120</MaximumValue>
+                <ValidationMessage>Use a timeout between 3 and 120 seconds</ValidationMessage>
+            </timeout>
+        </general>
+        <console>
+            <enabled type="BooleanField">
+                <default>0</default>
+                <Required>Y</Required>
+            </enabled>
+            <port type="PortField">
+                <default>8200</default>
+                <Required>Y</Required>
+            </port>
+            <listen type="TextField">
+                <default>0.0.0.0</default>
+                <Required>Y</Required>
+                <mask>/^[0-9a-fA-F.:]+$/</mask>
+                <ValidationMessage>Use an address such as 0.0.0.0, ::1 or 192.0.2.10</ValidationMessage>
+            </listen>
+            <use_webgui_cert type="BooleanField">
+                <default>1</default>
+                <Required>Y</Required>
+            </use_webgui_cert>
+            <cert type="TextField">
+                <Required>N</Required>
+            </cert>
+            <key type="TextField">
+                <Required>N</Required>
+            </key>
+            <verify_upstream type="BooleanField">
+                <default>0</default>
+                <Required>Y</Required>
+            </verify_upstream>
+            <allow_cidrs type="TextField">
+                <Required>N</Required>
+                <mask>/^([0-9a-fA-F.:]+\/[0-9]{1,3})(,\s*[0-9a-fA-F.:]+\/[0-9]{1,3})*,?$/</mask>
+                <ValidationMessage>Use comma separated CIDR blocks, for example 10.0.0.0/8,192.168.1.0/24</ValidationMessage>
+            </allow_cidrs>
+        </console>
+        <mcp>
+            <enabled type="BooleanField">
+                <default>0</default>
+                <Required>Y</Required>
+            </enabled>
+            <port type="PortField">
+                <default>8201</default>
+                <Required>Y</Required>
+            </port>
+            <listen type="TextField">
+                <default>127.0.0.1</default>
+                <Required>Y</Required>
+                <mask>/^[0-9a-fA-F.:]+$/</mask>
+                <ValidationMessage>Use an address such as 127.0.0.1, ::1 or 192.0.2.10</ValidationMessage>
+            </listen>
+            <read_only type="BooleanField">
+                <default>0</default>
+                <Required>Y</Required>
+            </read_only>
+            <token type="TextField">
+                <Required>N</Required>
+            </token>
+            <allow_cidrs type="TextField">
+                <Required>N</Required>
+                <mask>/^([0-9a-fA-F.:]+\/[0-9]{1,3})(,\s*[0-9a-fA-F.:]+\/[0-9]{1,3})*,?$/</mask>
+                <ValidationMessage>Use comma separated CIDR blocks, for example 10.0.0.0/8,192.168.1.0/24</ValidationMessage>
+            </allow_cidrs>
+        </mcp>
+    </items>
+</model>

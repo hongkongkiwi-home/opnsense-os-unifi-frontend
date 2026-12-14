@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# PROVIDE: unifi_mcp
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+
+#
+# MCP server for the os-unifi plugin. The plugin starts and stops it from the
+# UniFi page; enable it at boot with:
+#
+#   sysrc unifi_frontend_mcp_enable=YES
+#
+# The server itself refuses to start when the MCP server is disabled in the
+# plugin settings, and it requires a bearer token, so this switch cannot
+# expose a port nobody asked for.
+#
+
+. /etc/rc.subr
+
+name="unifi_frontend_mcp"
+rcvar="unifi_frontend_mcp_enable"
+
+load_rc_config $name
+
+: ${unifi_frontend_mcp_enable:="NO"}
+
+command="/usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_mcp.py"
+command_args="start --config /usr/local/etc/unifi-frontend/mcp.json --pidfile /var/run/unifi_frontend_mcp.pid --logfile /var/log/unifi_mcp.log"
+pidfile="/var/run/unifi_frontend_mcp.pid"
+
+status_cmd="${command} status --config /usr/local/etc/unifi-frontend/mcp.json --pidfile ${pidfile}"
+
+run_rc_command "$1"

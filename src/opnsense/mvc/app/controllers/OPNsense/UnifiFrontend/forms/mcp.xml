@@ -1,0 +1,39 @@
+<form>
+    <field>
+        <id>unifi.mcp.enabled</id>
+        <label>Enable MCP server</label>
+        <type>checkbox</type>
+        <help>Runs a small Model Context Protocol server on the firewall so AI agents (Claude Code, Claude Desktop, Cursor, ...) can read and change the UniFi controller through the same registry the GUI uses. Off by default: enabling it opens a port, keep the listen address narrow and the token secret.</help>
+    </field>
+    <field>
+        <id>unifi.mcp.port</id>
+        <label>Listen port</label>
+        <type>port</type>
+        <help>TCP port for the MCP endpoint. Defaults to 8201, next to the console proxy's 8200.</help>
+    </field>
+    <field>
+        <id>unifi.mcp.listen</id>
+        <label>Listen address</label>
+        <type>text</type>
+        <help>127.0.0.1 (default) only allows processes on the firewall itself. To connect from another machine, set this to a LAN address and pair it with a firewall rule; every request still needs the bearer token.</help>
+    </field>
+    <field>
+        <id>unifi.mcp.read_only</id>
+        <label>Read-only mode</label>
+        <type>checkbox</type>
+        <help>Refuses every mutating call (create, update, delete, device and client commands, non-GET raw calls). Reads stay available, which is usually what an assistant needs.</help>
+    </field>
+    <field>
+        <id>unifi.mcp.token</id>
+        <label>Bearer token</label>
+        <type>password</type>
+        <help>Clients send this as "Authorization: Bearer ..." on every request. It is generated automatically the first time the server starts; use Rotate token to replace it, then update your clients.</help>
+    </field>
+    <field>
+        <id>unifi.mcp.allow_cidrs</id>
+        <label>Allowed source networks</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>Optional comma separated CIDR list, for example 10.0.0.0/8,192.168.10.0/24. Empty means any source that can reach the port.</help>
+    </field>
+</form>

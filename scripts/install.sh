@@ -1,0 +1,49 @@
+#!/bin/sh
+# 1-line installer for os-unifi-frontend on OPNsense (run as root).
+# Installs the plugin tree plus the prebuilt console-proxy binary; the MCP
+# server and console proxy stay disabled until you enable them in the UI.
+set -eu
+REPO_URL="${UNIFI_PLUGIN_REPO_URL:-https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend}"
+BRANCH="${UNIFI_PLUGIN_BRANCH:-main}"
+TMPDIR="$(mktemp -d /tmp/unifi-plugin-install.XXXXXX)"
+trap 'rm -rf "$TMPDIR"' EXIT
+
+echo "==> Downloading opnsense-os-unifi-frontend..."
+fetch -o "$TMPDIR/src.tar.gz" "${REPO_URL}/archive/refs/heads/${BRANCH}.tar.gz" || \
+    curl -fL "$REPO_URL/archive/refs/heads/${BRANCH}.tar.gz" -o "$TMPDIR/src.tar.gz"
+tar -xzf "$TMPDIR/src.tar.gz" -C "$TMPDIR"
+SRC_DIR="$(find "$TMPDIR" -maxdepth 1 -type d -name 'opnsense-os-unifi-frontend-*' | head -n 1)"
+[ -n "$SRC_DIR" ] || { echo "ERROR: failed to extract source archive" >&2; exit 1; }
+
+echo "==> Copying plugin files to /usr/local/..."
+cp -R "$SRC_DIR/src/opnsense" /usr/local/
+mkdir -p /usr/local/etc/unifi-frontend
+if [ -f "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" ]; then
+    install -m 0755 "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" \
+        /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
+elif command -v cargo >/dev/null 2>&1; then
+    (cd "$SRC_DIR/daemon" && cargo build --release)
+    install -m 0755 "$SRC_DIR/daemon/target/release/unifi-frontend-proxy" \
+        /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
+else
+    echo "WARNING: no proxy binary available; the embedded console tab will not start." >&2
+fi
+chmod 0755 /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/* \
+           /usr/local/etc/rc.d/unifi_frontend_proxy \
+           /usr/local/etc/rc.d/unifi_frontend_mcp 2>/dev/null || true
+
+echo "==> Reloading services..."
+if [ -f /usr/local/etc/rc.d/configd ]; then
+    /usr/local/etc/rc.d/configd restart
+fi
+if [ -f /usr/local/opnsense/mvc/script/run_migrations.php ]; then
+    /usr/local/opnsense/mvc/script/run_migrations.php OPNsense/UnifiFrontend || true
+fi
+if [ -x /usr/local/sbin/configctl ]; then
+    /usr/local/sbin/configctl template reload OPNsense/UnifiFrontend >/dev/null 2>&1 || true
+fi
+rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json
+if [ -f /usr/local/etc/rc.configure_plugins ]; then
+    /usr/local/etc/rc.configure_plugins POST_INSTALL
+fi
+echo "==> Installed. Open Services -> UniFi Frontend, set the controller URL and credentials."
