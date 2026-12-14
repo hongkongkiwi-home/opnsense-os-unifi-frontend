@@ -697,5 +697,86 @@ class RegistryCoverageTests(ControllerTestCase):
         self.assertIn('classic API', payload['error'])
 
 
+class LocalDiagnosticsTests(ControllerTestCase):
+    """detect/diagnostics probe the local machine only — never the controller.
+
+    UNIFI_FRONTEND_LOCAL_ROOT points the helper at a fixture tree that mimics
+    an os-unifi style local install (rc.d script, system.properties, logs)."""
+
+    def fixture_root(self):
+        root = tempfile.mkdtemp(prefix='unifi-local-')
+        rc = os.path.join(root, 'usr', 'local', 'etc', 'rc.d')
+        data = os.path.join(root, 'usr', 'local', 'share', 'java', 'unifi', 'data')
+        logs = os.path.join(root, 'var', 'db', 'unifi', 'logs')
+        for path in (rc, data, logs):
+            os.makedirs(path)
+        with open(os.path.join(rc, 'unifi'), 'w') as handle:
+            handle.write('#!/bin/sh\n')
+        with open(os.path.join(data, 'system.properties'), 'w') as handle:
+            handle.write('# comment\nunifi.https.port=8445\n')
+        with open(os.path.join(logs, 'server.log'), 'w') as handle:
+            handle.write('INFO ok\n'
+                         'ERROR org.apache.catalina Connector bind failed\n')
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        return root
+
+    def run_local(self, *args, local_root=None, extra=(), proxy_port=None, url=None):
+        env = dict(os.environ)
+        if local_root is not None:
+            env['UNIFI_FRONTEND_LOCAL_ROOT'] = local_root
+        overrides = {'url': url} if url is not None else {}
+        config_path = self.write_config(**overrides)
+        proxy_path = os.path.join(self.state_dir, 'proxy.json')
+        with open(proxy_path, 'w') as handle:
+            json.dump({'port': proxy_port if proxy_port is not None else 18443}, handle)
+        result = subprocess.run(
+            [self.binary, '--config', config_path, '--state-dir', self.state_dir,
+             '--proxy-config', proxy_path] + list(extra) + list(args),
+            capture_output=True, text=True, timeout=60, env=env)
+        return json.loads(result.stdout)
+
+    def test_detect_finds_a_local_controller(self):
+        payload = self.run_local('detect', local_root=self.fixture_root())
+        self.assertTrue(payload['ok'])
+        self.assertTrue(payload['data']['local'])
+        self.assertEqual(payload['data']['ui_port'], 8445)
+        self.assertEqual(payload['data']['url'], 'https://127.0.0.1:8445')
+        self.assertEqual(payload['data']['service'], 'unifi')
+
+    def test_detect_without_a_local_controller(self):
+        payload = self.run_local('detect', local_root=self.state_dir)
+        self.assertTrue(payload['ok'])
+        self.assertFalse(payload['data']['local'])
+        self.assertIsNone(payload['data']['url'])
+
+    def test_diagnostics_reports_unreachable_controller_and_bind_errors(self):
+        payload = self.run_local('diagnostics', local_root=self.fixture_root(),
+                                 url='https://127.0.0.1:1')
+        self.assertTrue(payload['ok'])
+        data = payload['data']
+        self.assertEqual(data['controller_port'], 1)
+        self.assertFalse(data['controller_reachable'])
+        self.assertTrue(data['local_controller']['present'])
+        self.assertEqual(data['local_controller']['ui_port'], 8445)
+        self.assertEqual(len(data['bind_errors']), 1)
+        self.assertIn('bind failed', data['bind_errors'][0])
+        # proxy port check: fixture proxy config listens on 18443, unused here
+        self.assertFalse(data['proxy_port_in_use'])
+
+    def test_diagnostics_flags_a_bound_port(self):
+        import socket
+        with socket.create_server(('127.0.0.1', 0)) as sock:
+            port = sock.getsockname()[1]
+            payload = self.run_local(
+                'diagnostics', local_root=self.fixture_root(),
+                url='https://127.0.0.1:{}'.format(port),
+                proxy_port=port)
+            # the URL points at our live probe socket: reachable
+            self.assertTrue(payload['data']['controller_reachable'])
+            # and the same port shows up as bound for the proxy check
+            self.assertTrue(payload['data']['proxy_port_in_use'])
+        self.assertIn('bind_errors', payload['data'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

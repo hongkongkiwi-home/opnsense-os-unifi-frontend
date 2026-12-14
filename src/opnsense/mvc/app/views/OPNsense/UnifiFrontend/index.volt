@@ -662,6 +662,101 @@ $(document).ready(function () {
         });
     });
 
+    // -- local-controller detection and diagnostics ---------------------------
+    function esc(value) {
+        return $('<i>').text(String(value == null ? '' : value)).html();
+    }
+
+    function applyDetect() {
+        apiGet('/api/unifi-frontend/settings/detect').then(function (info) {
+            if (!info.local || !info.url) {
+                return;
+            }
+            var $url = $('input[id="unifi.general.url"]');
+            if ($url.length && !$url.val()) {
+                $url.val(info.url).trigger('change');
+                $('#unifi-diagnostics').removeClass('hidden').append(
+                    '<div class="alert alert-info">{{ lang._("Detected the local UniFi controller at") }} ' +
+                    esc(info.url) +
+                    ' — {{ lang._("prefilled the controller URL; save to use it.") }}</div>');
+            }
+        }).catch(function () {}); // detection is best-effort
+    }
+
+    function loadControllerService() {
+        apiGet('/api/unifi-frontend/settings/controllerStatus').then(function (info) {
+            var running = info.status === 'running';
+            $('#unifi-controller-service').html(
+                '<span class="label label-' + (running ? 'success' : 'default') + '">' +
+                (running ? '{{ lang._("Controller service: running") }}'
+                         : '{{ lang._("Controller service: stopped or not installed") }}') +
+                '</span>');
+        }).catch(function () {
+            $('#unifi-controller-service').empty();
+        });
+    }
+
+    function renderDiagnostics(info) {
+        var notes = [];
+        var localCtrl = info.local_controller || {};
+        var url = info.controller_url || '';
+        if (!url) {
+            if (localCtrl.url) {
+                notes.push(['info', '{{ lang._("A UniFi controller is installed on this firewall at") }} ' +
+                    esc(localCtrl.url) + ' — {{ lang._("use it as the controller URL above.") }}']);
+            }
+        } else if (info.controller_reachable === false) {
+            notes.push(['warning', '{{ lang._("The controller URL is not reachable from this firewall. Is the controller running, and is the port right? Locally installed controllers often move their port (unifi.https.port) when the default is taken.") }}']);
+        }
+        if (url && localCtrl.url && url.indexOf('127.0.0.1') !== -1 && url !== localCtrl.url) {
+            notes.push(['info', '{{ lang._("The local controller reports") }} ' + esc(localCtrl.url) +
+                ' {{ lang._("while the configured URL is") }} ' + esc(url) + '.']);
+        }
+        if (info.proxy_port_in_use === true && !consoleRunning) {
+            notes.push(['warning', '{{ lang._("The console proxy port") }} ' + esc(info.proxy_port) +
+                ' {{ lang._("is already bound by another process; the console proxy would fail to start.") }}']);
+        }
+        if (info.mcp_port_in_use === true) {
+            notes.push(['warning', '{{ lang._("The MCP port") }} ' + esc(info.mcp_port) +
+                ' {{ lang._("is already bound by another process.") }}']);
+        }
+        (info.bind_errors || []).forEach(function (line) {
+            notes.push(['warning', '{{ lang._("UniFi controller log:") }} ' + esc(line)]);
+        });
+        var $panel = $('#unifi-diagnostics');
+        if (!notes.length) {
+            $panel.addClass('hidden').empty();
+            return;
+        }
+        $panel.removeClass('hidden').empty();
+        notes.forEach(function (note) {
+            $panel.append('<div class="alert alert-' + (note[0] === 'warning' ? 'warning' : 'info') +
+                '" style="margin-bottom: 5px;">' + note[1] + '</div>');
+        });
+    }
+
+    function loadDiagnostics() {
+        apiGet('/api/unifi-frontend/settings/diagnostics').then(function (info) {
+            renderDiagnostics(info);
+        }).catch(function () {
+            $('#unifi-diagnostics').addClass('hidden');
+        });
+    }
+
+    $('#unifi-controller-restart').on('click', function () {
+        var $button = $(this).prop('disabled', true);
+        apiPost('/api/unifi-frontend/settings/controllerRestart', {}).then(function () {
+            // service restart returns before the controller is up again
+            window.setTimeout(function () {
+                $button.prop('disabled', false);
+                loadControllerService();
+            }, 2000);
+        }).catch(function (error) {
+            showError(error);
+            $button.prop('disabled', false);
+        });
+    });
+
     $('#save-general').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_general', function () {
             loadStatus();
@@ -704,6 +799,9 @@ $(document).ready(function () {
     }).done(function () {
         loadStatus();
         loadMcp();
+        applyDetect();
+        loadControllerService();
+        loadDiagnostics();
     }).fail(function () {
         showError(new Error('{{ lang._("Could not load the saved settings.") }}'));
     });
@@ -840,6 +938,15 @@ $(document).ready(function () {
                 <button class="btn btn-default" id="unifi-force-retry" type="button"
                         title="{{ lang._('Make one login attempt even when logins are paused after rejected credentials') }}">
                     {{ lang._('Force retry') }}
+                </button>
+            </div>
+
+            <div class="col-md-12 hidden" id="unifi-diagnostics" style="margin-bottom: 10px;"></div>
+            <div class="col-md-12" style="margin-bottom: 20px;">
+                <span id="unifi-controller-service"></span>
+                <button class="btn btn-default" id="unifi-controller-restart" type="button"
+                        title="{{ lang._('Restart the UniFi controller installed on this firewall (service unifi), if any') }}">
+                    {{ lang._('Restart controller service') }}
                 </button>
             </div>
 

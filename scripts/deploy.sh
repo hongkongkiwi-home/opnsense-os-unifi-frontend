@@ -54,6 +54,10 @@ COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname roo
     -C "$REPO_ROOT/src" -cf - opnsense \
     -C usr/local etc | \
     ssh $SSH_OPTS "$HOST" "tar --no-same-owner --no-same-permissions -C /usr/local -xf -"
+# The on-box verification script lives outside src/; keep it in sync too.
+ssh $SSH_OPTS "$HOST" "mkdir -p /usr/local/share/os-unifi-frontend"
+scp -q "$REPO_ROOT/scripts/live-check.sh" \
+    "$HOST:/usr/local/share/os-unifi-frontend/live-check.sh"
 echo "==> Setting permissions and reloading..."
 ssh $SSH_OPTS "$HOST" /bin/sh <<'EOF'
 chmod 0755 \

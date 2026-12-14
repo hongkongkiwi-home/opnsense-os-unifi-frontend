@@ -53,6 +53,12 @@ name: `os-unifi-frontend`. Menu: Services → UniFi Frontend
     with a bind-before-fork report pipe, SIGHUP log reopen for newsyslog.
     Staged at `src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-mcp`
     during builds (gitignored).
+  - **Local detection (`daemon/core/src/local.rs`):** `detect` and
+    `diagnostics` helper commands probe the machine only (rc.d script,
+    `system.properties` `unifi.https.port`, port bind checks via raw libc
+    bind, `server.log` bind errors) — env root `UNIFI_FRONTEND_LOCAL_ROOT`
+    for tests; `unifi-controller-service.sh` wraps `service unifi` for
+    configd since script_output swallows stdout on nonzero exit.
 - **PHP layer (`src/opnsense/mvc/app/…/UnifiFrontend/`):** model
   (`UnifiFrontend.xml`, mount `//OPNsense/UnifiFrontend`), ACL
   (`ui/unifi-frontend/*`, `api/unifi-frontend/*`), menu, `Client.php`

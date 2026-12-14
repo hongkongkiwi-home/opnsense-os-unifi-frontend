@@ -4,18 +4,25 @@
 //! missing command, so the PHP layer needs no changes.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use unifi_frontend_core::{
-    read_json_file, registry_json, UnifiClient, UnifiError, DEFAULT_CONFIG, DEFAULT_STATE_DIR,
+    local, read_json_file, registry_json, UnifiClient, UnifiError, DEFAULT_CONFIG,
+    DEFAULT_STATE_DIR,
 };
 
+/// Fixed install paths for the two sibling daemons' configs; tests override
+/// them with --proxy-config / --mcp-config.
+const DEFAULT_PROXY_CONFIG: &str = "/usr/local/etc/unifi-frontend/proxy.json";
+const DEFAULT_MCP_CONFIG: &str = "/usr/local/etc/unifi-frontend/mcp.json";
+
 const USAGE: &str = "usage: unifi-frontend-api [--config FILE] [--state-dir DIR] [--site NAME] \
-[--timeout N] [--force-login] COMMAND ...\n\
+[--timeout N] [--force-login] [--proxy-config FILE] [--mcp-config FILE] COMMAND ...\n\
 commands: describe resources health sites list RESOURCE get RESOURCE ID \
 add RESOURCE [--payload JSON|--payload-file FILE] set RESOURCE ID [...] \
 delete RESOURCE ID device ID ACTION command MANAGER CMD portoverride ID \
-client ID ACTION [MINUTES] raw METHOD PATH [...]";
+client ID ACTION [MINUTES] raw METHOD PATH [...] detect diagnostics";
 
 struct Args {
     config: PathBuf,
@@ -27,6 +34,8 @@ struct Args {
     positional: Vec<String>,
     payload: Option<String>,
     payload_file: Option<String>,
+    proxy_config: Option<PathBuf>,
+    mcp_config: Option<PathBuf>,
 }
 
 /// Parse the exact flag set argparse accepted; flags may appear anywhere,
@@ -42,6 +51,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         positional: Vec::new(),
         payload: None,
         payload_file: None,
+        proxy_config: None,
+        mcp_config: None,
     };
     let mut index = 0;
     while index < argv.len() {
@@ -62,6 +73,8 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--force-login" => args.force_login = true,
             "--payload" => args.payload = Some(take(1)?),
             "--payload-file" => args.payload_file = Some(take(1)?),
+            "--proxy-config" => args.proxy_config = Some(PathBuf::from(take(1)?)),
+            "--mcp-config" => args.mcp_config = Some(PathBuf::from(take(1)?)),
             other if other.starts_with("--") => return Err(format!("unrecognized argument: {}", other)),
             other => {
                 if args.command.is_none() {
@@ -71,7 +84,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 }
             }
         }
-        index += 1 + if matches!(token, "--config" | "--state-dir" | "--site" | "--timeout" | "--payload" | "--payload-file") { 1 } else { 0 };
+        index += 1 + if matches!(token, "--config" | "--state-dir" | "--site" | "--timeout" | "--payload" | "--payload-file" | "--proxy-config" | "--mcp-config") { 1 } else { 0 };
     }
     Ok(args)
 }
@@ -163,6 +176,59 @@ fn print_envelope(envelope: &Value) {
     println!("{}", envelope);
 }
 
+/// Detect a locally installed UniFi controller. Never contacts anything.
+fn run_detect() -> Value {
+    let found = local::detect_local_controller();
+    json!({
+        "local": found.present,
+        "service": found.service,
+        "ui_port": found.ui_port,
+        "url": found.url,
+    })
+}
+
+/// Port checks, local-controller info and recent UniFi bind errors — the
+/// feed for the settings page warning banners. Reads configs only.
+fn run_diagnostics(args: &Args) -> Result<Value, UnifiError> {
+    let config = read_json_file(&args.config)?;
+    let url = config.get("url").and_then(Value::as_str).unwrap_or("");
+    let timeout = Duration::from_secs(2);
+    let (controller_port, controller_reachable) = if url.is_empty() {
+        (None, None)
+    } else {
+        match local::url_host_port(url) {
+            Some((_, port)) => (Some(port), local::url_reachable(url, timeout)),
+            None => (None, None),
+        }
+    };
+    let proxy_port = read_port_config(
+        args.proxy_config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_PROXY_CONFIG)),
+    );
+    let mcp_port = read_port_config(
+        args.mcp_config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_MCP_CONFIG)),
+    );
+    Ok(json!({
+        "controller_url": url,
+        "controller_port": controller_port,
+        "controller_reachable": controller_reachable,
+        "proxy_port": proxy_port,
+        "proxy_port_in_use": proxy_port.map(local::port_in_use),
+        "mcp_port": mcp_port,
+        "mcp_port_in_use": mcp_port.map(local::port_in_use),
+        "local_controller": local::detect_local_controller(),
+        "bind_errors": local::unifi_bind_errors(5),
+    }))
+}
+
+fn read_port_config(path: PathBuf) -> Option<u16> {
+    let config = read_json_file(&path).ok()?;
+    config.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok())
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse_args(&argv) {
@@ -176,6 +242,23 @@ fn main() {
     if args.command.is_none() {
         eprintln!("{}", USAGE);
         std::process::exit(2);
+    }
+    // Local-only commands: no controller contact, so they work even when
+    // nothing is configured yet (and must not touch the login guard).
+    match args.command.as_deref() {
+        Some("detect") => {
+            print_envelope(&json!({"ok": true, "data": run_detect()}));
+            return;
+        }
+        Some("diagnostics") => {
+            let envelope = match run_diagnostics(&args) {
+                Ok(data) => json!({"ok": true, "data": data}),
+                Err(error) => json!({"ok": false, "error": error.message, "status": error.status}),
+            };
+            print_envelope(&envelope);
+            return;
+        }
+        _ => {}
     }
     // An unexpected panic must still ship the flat error envelope: configd
     // reads stdout, and a crash without one shows up as a bare "Execute

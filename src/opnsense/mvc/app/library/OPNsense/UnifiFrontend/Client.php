@@ -44,6 +44,7 @@ class Client
         'describe', 'describe_force', 'registry', 'health', 'list', 'get',
         'add', 'set', 'delete', 'device', 'client', 'command', 'portoverride',
         'raw', 'raw_write',
+        'detect', 'diagnostics', 'controller_status', 'controller_restart',
         'proxy_start', 'proxy_stop', 'proxy_status', 'proxy_restart',
         'mcp_start', 'mcp_stop', 'mcp_status', 'mcp_restart',
     ];

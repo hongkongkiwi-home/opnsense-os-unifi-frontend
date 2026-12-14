@@ -28,6 +28,7 @@ EXPECTED_ACTIONS = {
     'list': 1, 'get': 2, 'add': 2, 'set': 3, 'delete': 2,
     'device': 2, 'client': 3, 'command': 3, 'portoverride': 2,
     'raw': 2, 'raw_write': 3,
+    'detect': 0, 'diagnostics': 0, 'controller_status': 0, 'controller_restart': 0,
     'proxy_start': 0, 'proxy_stop': 0, 'proxy_status': 0, 'proxy_restart': 0,
     'mcp_start': 0, 'mcp_stop': 0, 'mcp_status': 0, 'mcp_restart': 0,
 }

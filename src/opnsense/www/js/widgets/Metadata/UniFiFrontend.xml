@@ -7,6 +7,8 @@
             <endpoint>/api/unifi-frontend/resources/health</endpoint>
             <endpoint>/api/unifi-frontend/console/status</endpoint>
             <endpoint>/api/unifi-frontend/mcp/status</endpoint>
+            <endpoint>/api/unifi-frontend/settings/controllerStatus</endpoint>
+            <endpoint>/api/unifi-frontend/settings/controllerRestart</endpoint>
         </endpoints>
         <translations>
             <title>UniFi Frontend</title>
@@ -25,6 +27,10 @@
             <mcp>MCP server</mcp>
             <mcp_stopped>MCP server stopped</mcp_stopped>
             <mcp_off>MCP server off</mcp_off>
+            <controller_running>Controller running</controller_running>
+            <controller_stopped>Controller stopped</controller_stopped>
+            <controller_restart>Restart controller</controller_restart>
+            <controller_restart_done>Restart requested</controller_restart_done>
         </translations>
     </unififrontend>
 </metadata>

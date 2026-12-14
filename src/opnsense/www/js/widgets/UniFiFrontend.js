@@ -24,7 +24,9 @@ const injectStyles = () => {
         .uf-w-cell { background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
         .uf-w-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.65; }
         .uf-w-value { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-        .uf-w-services { display: flex; flex-wrap: wrap; gap: 6px; }
+        .uf-w-services { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .uf-w-restart { background: rgba(148, 163, 184, 0.10); border: 1px solid rgba(148, 163, 184, 0.30); border-radius: 999px; color: inherit; font-size: 11px; font-weight: 600; padding: 3px 9px; cursor: pointer; }
+        .uf-w-restart:disabled { opacity: 0.5; cursor: default; }
         .uf-w-error { color: #ef4444; font-size: 12px; overflow-wrap: anywhere; }
         .uf-w-empty { text-align: center; padding: 14px 10px; opacity: 0.75; font-size: 12.5px; }
     `;
@@ -43,9 +45,20 @@ export default class UniFiFrontend extends BaseTableWidget {
 
     getMarkup() {
         injectStyles();
-        return $('<div>').attr('id', 'unifi-frontend-widget-body')
+        const body = $('<div>').attr('id', 'unifi-frontend-widget-body')
             .addClass('uf-w-root')
             .append($('<div>').addClass('uf-w-empty').text(this.translations.loading));
+        // The controller service pill carries a restart button; the markup is
+        // redrawn on every tick, so bind once with delegation.
+        body.on('click', '.uf-w-restart', (event) => {
+            const $button = $(event.currentTarget).prop('disabled', true);
+            $.post('/api/unifi-frontend/settings/controllerRestart').done(() => {
+                $button.text(this.translations.controller_restart_done);
+                window.setTimeout(() => $button.prop('disabled', false)
+                    .text(this.translations.controller_restart), 3000);
+            }).fail(() => $button.prop('disabled', false));
+        });
+        return body;
     }
 
     /** Unwrap the plugin envelope ({status, data|message}); reject otherwise. */
@@ -64,22 +77,25 @@ export default class UniFiFrontend extends BaseTableWidget {
     }
 
     async onWidgetTick() {
-        const [info, subsystems, console, mcp] = await Promise.allSettled([
+        const [info, subsystems, console, mcp, service] = await Promise.allSettled([
             this.apiGet('/api/unifi-frontend/resources/describe'),
             this.apiGet('/api/unifi-frontend/resources/health'),
             this.apiGet('/api/unifi-frontend/console/status'),
             this.apiGet('/api/unifi-frontend/mcp/status'),
+            this.apiGet('/api/unifi-frontend/settings/controller-status'),
         ]);
         const describe = info.status === 'fulfilled' ? info.value : null;
         const health = subsystems.status === 'fulfilled' ? subsystems.value : [];
         const consoleStatus = console.status === 'fulfilled' ? console.value : null;
         const mcpStatus = mcp.status === 'fulfilled' ? mcp.value : null;
+        const serviceStatus = service.status === 'fulfilled' ? service.value : null;
 
         const snapshot = {
             describe: describe ? [describe.url, describe.mode] : null,
             totals: this.totals(health),
             console: consoleStatus ? [consoleStatus.enabled, consoleStatus.running, consoleStatus.port] : null,
             mcp: mcpStatus ? [mcpStatus.enabled, mcpStatus.running, mcpStatus.port] : null,
+            service: serviceStatus ? serviceStatus.status : null,
             error: this.describeError(info),
         };
         // Redraw only when something changed: keeps the tick cheap and
@@ -159,6 +175,13 @@ export default class UniFiFrontend extends BaseTableWidget {
                 ? this.pill('ok', t.mcp + ' : ' + port)
                 : this.pill(enabled ? 'warn' : 'muted',
                     enabled ? t.mcp_stopped : t.mcp_off));
+        }
+        if (snapshot.service) {
+            const running = snapshot.service === 'running';
+            parts.push(this.pill(running ? 'ok' : 'muted',
+                running ? t.controller_running : t.controller_stopped));
+            parts.push('<button type="button" class="uf-w-restart" title="' + esc(t.controller_restart) +
+                '">' + esc(t.controller_restart) + '</button>');
         }
         parts.push('</div>');
         return parts.join('');

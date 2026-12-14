@@ -60,4 +60,39 @@ class SettingsController extends ApiMutableModelControllerBase
         $force = (string)$this->request->get('force');
         return (new Client())->envelope($force === '1' ? 'describe_force' : 'describe');
     }
+
+    /**
+     * Detect a UniFi controller installed on this firewall, so the UI can
+     * prefill the controller URL instead of the user hunting for the port.
+     */
+    public function detectAction()
+    {
+        return (new Client())->envelope('detect');
+    }
+
+    /**
+     * Port checks, local-controller info and recent UniFi bind errors: the
+     * feed for the settings page warning banners.
+     */
+    public function diagnosticsAction()
+    {
+        return (new Client())->envelope('diagnostics');
+    }
+
+    /**
+     * Status of the local UniFi controller service (stopped when no local
+     * controller is installed).
+     */
+    public function controllerStatusAction()
+    {
+        return (new Client())->envelope('controller_status');
+    }
+
+    /**
+     * Restart the local UniFi controller service.
+     */
+    public function controllerRestartAction()
+    {
+        return (new Client())->envelope('controller_restart');
+    }
 }

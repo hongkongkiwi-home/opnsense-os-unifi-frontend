@@ -50,7 +50,7 @@ check_action() {
 }
 
 echo "== configd action names =="
-for action in describe registry health proxy_status mcp_status; do
+for action in describe registry health detect diagnostics controller_status proxy_status mcp_status; do
     if configctl unifi_frontend "$action" >/dev/null 2>&1; then
         pass "action name unifi_frontend $action accepted"
     else
@@ -63,6 +63,9 @@ check_action describe
 check_action registry
 check_action health
 check_action list sites
+check_action detect
+check_action diagnostics
+check_action controller_status
 
 echo "== template output =="
 if [ -f "$CONFIG" ]; then

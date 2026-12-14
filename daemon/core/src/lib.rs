@@ -6,6 +6,7 @@ pub mod client;
 pub mod files;
 pub mod guard;
 pub mod httpc;
+pub mod local;
 pub mod registry;
 
 pub use client::UnifiClient;
