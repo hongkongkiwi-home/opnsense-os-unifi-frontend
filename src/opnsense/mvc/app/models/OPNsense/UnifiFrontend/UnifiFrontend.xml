@@ -10,7 +10,7 @@
                 <Required>Y</Required>
             </enabled>
             <url type="TextField">
-                <Required>Y</Required>
+                <Required>N</Required>
                 <mask>/^https?:\/\/[^\s]+$/</mask>
                 <ValidationMessage>The controller URL must look like https://unifi.example.lan:8443</ValidationMessage>
             </url>
