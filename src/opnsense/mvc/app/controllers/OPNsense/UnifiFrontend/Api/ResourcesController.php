@@ -83,7 +83,7 @@ class ResourcesController extends ApiControllerBase
             return ['status' => 'failed', 'message' => 'unknown resource'];
         }
         return $this->withPayloadFile($this->payload(), function ($file) use ($resource) {
-            return (new Client())->envelope('add', [$resource, '--payload-file', $file]);
+            return (new Client())->envelope('add', [$resource, $file]);
         });
     }
 
@@ -96,7 +96,7 @@ class ResourcesController extends ApiControllerBase
             return ['status' => 'failed', 'message' => 'invalid resource or identifier'];
         }
         return $this->withPayloadFile($this->payload(), function ($file) use ($resource, $identifier) {
-            return (new Client())->envelope('set', [$resource, $identifier, '--payload-file', $file]);
+            return (new Client())->envelope('set', [$resource, $identifier, $file]);
         });
     }
 
@@ -152,7 +152,7 @@ class ResourcesController extends ApiControllerBase
             return ['status' => 'failed', 'message' => 'POST required'];
         }
         return $this->withPayloadFile($this->payload(), function ($file) use ($method, $path) {
-            return (new Client())->envelope('raw_write', [strtoupper($method), $path, '--payload-file', $file]);
+            return (new Client())->envelope('raw_write', [strtoupper($method), $path, $file]);
         });
     }
 

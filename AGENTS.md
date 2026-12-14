@@ -60,6 +60,10 @@ python3 tests/test_unifi_api.py            # suites also run standalone
   `unifi_api.py` (`path`, columns, fields, optional `api_key_path` for
   integration mode, optional `timespan_hours` for report endpoints). No new
   PHP route or ACL pattern is needed.
+- **configd fills `%s` positionally:** PHP passes *only* the placeholder
+  arguments — literal text such as `--payload-file` lives in the actions
+  file, never in the PHP argument array. Extra parameters make configd
+  reject the whole command with "Parameter mismatch".
 - **The helper's JSON envelope is flat:** `{"ok": bool, "data" | "error",
   "status"}`. PHP controllers read `running`/`ok` at the top level, not
   under `data`.

@@ -31,10 +31,10 @@ namespace OPNsense\UnifiFrontend;
 use OPNsense\Base\BaseModel;
 
 /**
- * Configuration model for the UniFi integration. The schema lives in Unifi.xml
+ * Configuration model for the UniFi integration. The schema lives in UnifiFrontend.xml
  * and is mounted at //OPNsense/UnifiFrontend in config.xml.
  */
-class Unifi extends BaseModel
+class UnifiFrontend extends BaseModel
 {
     /**
      * Return the controller connection settings as a plain array, which is

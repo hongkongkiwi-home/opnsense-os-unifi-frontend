@@ -60,7 +60,7 @@ $(document).ready(function () {
             return '';
         }
         if (type === 'bool') {
-            return value ? 'yes' : 'no';
+            return value ? '{{ lang._("yes") }}' : '{{ lang._("no") }}';
         }
         if (type === 'epoch' && !isNaN(parseInt(value, 10))) {
             var at = new Date(parseInt(value, 10) * 1000);
@@ -89,15 +89,16 @@ $(document).ready(function () {
             $('#unifi-describe').empty();
             var fields = [
                 ['Controller', info.url],
-                ['Authentication', info.mode === 'api-key' ? 'API key' : 'local account'],
+                ['Authentication', info.mode === 'api-key' ? '{{ lang._("API key") }}' : '{{ lang._("local account") }}'],
                 ['Site', info.site],
                 ['Sites visible', (info.sites || []).join(', ') || 'none reported'],
                 ['Certificate check', info.verify_tls ? 'enabled' : 'disabled']
             ];
             fields.forEach(function (pair) {
-                var row = $('<dt>').text(pair[0]);
-                var value = $('<dd>').text(pair[1] === undefined ? '' : pair[1]);
-                $('#unifi-describe').append(row).append(value);
+                var row = $('<tr>');
+                row.append($('<th style="width: 12em;">').text(pair[0]));
+                row.append($('<td>').text(pair[1] === undefined ? '' : pair[1]));
+                $('#unifi-describe').append(row);
             });
         }).catch(function (error) {
             $('#unifi-status-error').removeClass('hidden').text(error.message);
@@ -196,7 +197,13 @@ $(document).ready(function () {
     }
 
     function rowButton(label, kind, identifier, command) {
+        var destructive = command === 'upgrade' || command === 'forget'
+            || command === 'force-adopt' || command === 'kick-sta';
         return $('<button type="button" class="btn btn-xs btn-default">').text(label).on('click', function () {
+            if (destructive
+                && !window.confirm('{{ lang._("Run") }} "' + label + '"?')) {
+                return;
+            }
             var url = '/api/unifi-frontend/resources/' + (kind === 'device' ? 'deviceCommand/' : 'clientCommand/')
                 + encodeURIComponent(identifier) + '/' + encodeURIComponent(command);
             apiPost(url, {}).then(function () {
@@ -212,7 +219,8 @@ $(document).ready(function () {
         }
         $('#unifi-collection-title').text(resource.label);
         $('#unifi-new').toggleClass('hidden', !!resource.readonly);
-        $('#unifi-filter').toggleClass('hidden', !!resource.readonly);
+        $('#unifi-filter').toggleClass('hidden', !!resource.readonly)
+            .val('').trigger('input');
         apiGet('/api/unifi-frontend/resources/search/' + encodeURIComponent(current)).then(function (data) {
             rows = data || [];
             renderTable();
@@ -225,12 +233,25 @@ $(document).ready(function () {
 
     // ---------------------------------------------------------------- editor
 
-    function fieldInput(field, value) {
+    var BOOL_FIELDS = ['enabled', 'blocked', 'use_fixedip', 'log', 'restrict',
+        'is_guest', 'hide_ssid', 'full_duplex', 'autoneg', 'stp_port_mode',
+        'mac_filter_enabled', 'vlan_enabled', 'dhcpd_enabled',
+        'dhcpd_dns_enabled', 'dhcp_relay_enabled', 'dhcpguard_enabled',
+        'egress_rate_limit_kbps_enabled', 'port_security_enabled'];
+    function isBooleanField(resource, field) {
+        var fromColumns = (resource.columns || []).some(function (column) {
+            return column.key === field && column.type === 'bool';
+        });
+        return fromColumns || BOOL_FIELDS.indexOf(field) !== -1;
+    }
+    function fieldInput(resource, field, value) {
         var group = $('<div class="form-group">');
         var label = $('<label class="col-sm-4 control-label">').text(field);
         var wrapper = $('<div class="col-sm-8">').attr('data-field', field);
-        if (typeof value === 'boolean') {
-            wrapper.append($('<input type="checkbox" data-field="' + field + '">').prop('checked', value));
+        var bool = typeof value === 'boolean' || (value === '' && isBooleanField(resource, field));
+        if (bool) {
+            wrapper.append($('<input type="checkbox" data-field="' + field + '">')
+                .prop('checked', value === true));
         } else {
             var text = (value === undefined || value === null) ? '' :
                 (typeof value === 'object' ? JSON.stringify(value) : String(value));
@@ -245,9 +266,10 @@ $(document).ready(function () {
         $('#unifi-edit-title').text(row ? '{{ lang._("Edit") }} ' + resource.label
                                        : '{{ lang._("Create") }} ' + resource.label);
         $('#unifi-edit').attr('data-id', identifier || '');
+        $('#unifi-edit-delete').toggleClass('hidden', !identifier);
         var body = $('#unifi-edit-body').empty();
         (resource.fields || []).forEach(function (field) {
-            body.append(fieldInput(field, row ? row[field] : ''));
+            body.append(fieldInput(resource, field, row ? row[field] : ''));
         });
         if (!resource.fields || resource.fields.length === 0) {
             body.append($('<p class="text-muted">').text('{{ lang._("This object has no editable fields yet.") }}'));
@@ -272,6 +294,17 @@ $(document).ready(function () {
                 }
                 if (value === 'true') { value = true; }
                 else if (value === 'false') { value = false; }
+                else if (value.charAt(0) === '[' || value.charAt(0) === '{') {
+                    // List and object fields are shown as JSON text; send
+                    // them back as real JSON or the controller rejects them.
+                    try {
+                        value = JSON.parse(value);
+                    } catch (error) {
+                        showError(new Error('{{ lang._("Field") }} "' + name + '": ' + error.message));
+                        payload = null;
+                        return;
+                    }
+                }
             }
             payload[name] = value;
         });
@@ -279,19 +312,30 @@ $(document).ready(function () {
     }
 
     function saveEditor() {
+        var payload = collectPayload();
+        if (payload === null) {
+            return; // a field failed to parse; the error is already shown
+        }
         var identifier = $('#unifi-edit').attr('data-id');
         var url = identifier
             ? '/api/unifi-frontend/resources/set/' + encodeURIComponent(current) + '/' + encodeURIComponent(identifier)
             : '/api/unifi-frontend/resources/add/' + encodeURIComponent(current);
-        apiPost(url, collectPayload()).then(function () {
+        var $button = $('#unifi-edit-save').prop('disabled', true);
+        apiPost(url, payload).then(function () {
             $('#unifi-edit').modal('hide');
             loadCollection();
-        }).catch(showError);
+        }).catch(showError).always(function () {
+            $button.prop('disabled', false);
+        });
     }
 
     function deleteCurrent() {
         var identifier = $('#unifi-edit').attr('data-id');
-        if (!identifier || !window.confirm('{{ lang._("Delete this object from the controller?") }}')) {
+        if (!identifier) {
+            return;
+        }
+        if (!window.confirm('{{ lang._("Delete") }} ' + registry[current].label
+                            + ' "' + identifier + '" {{ lang._("from the controller?") }}')) {
             return;
         }
         apiPost('/api/unifi-frontend/resources/delete/' + encodeURIComponent(current) + '/' + encodeURIComponent(identifier), {})
@@ -414,6 +458,8 @@ $(document).ready(function () {
     }).done(function () {
         loadStatus();
         loadMcp();
+    }).fail(function () {
+        showError(new Error('{{ lang._("Could not load the saved settings.") }}'));
     });
 
     apiGet('/api/unifi-frontend/resources/registry').then(function (data) {

@@ -234,6 +234,24 @@ RESOURCES = {
                     _col('wan_tx_bytes', 'WAN up', 'number'),
                     _col('num_sta', 'Clients', 'number')],
     },
+    'sessions': {
+        'label': 'Recent sessions',
+        'path': 's/{site}/stat/sessions',
+        'readonly': True,
+        'timespan_hours': 24,
+        'columns': [_col('start', 'Started', 'epoch'),
+                    _col('proto_name', 'Protocol'), _col('src_ip', 'Source'),
+                    _col('src_port', 'Sport', 'number'),
+                    _col('dst_ip', 'Destination'),
+                    _col('dst_port', 'Dport', 'number'),
+                    _col('bytes', 'Bytes', 'number')],
+    },
+    'system_settings': {
+        'label': 'System settings',
+        'path': 's/{site}/get/setting',
+        'readonly': True,
+        'columns': [_col('key', 'Section')],
+    },
     'events': {
         'label': 'Events',
         'path': 's/{site}/stat/event',
@@ -388,6 +406,10 @@ class UnifiClient(object):
             return response
         except ssl.SSLError as exc:
             raise UnifiError('TLS error talking to %s: %s' % (self.base_url, exc))
+        except http.client.HTTPException as exc:
+            # RemoteDisconnected / BadStatusLine: the controller dropped the
+            # connection mid-exchange; that is transport, not a crash.
+            raise UnifiError('controller closed the connection: %s' % exc)
         except OSError as exc:
             raise UnifiError('cannot reach %s: %s' % (self.base_url, exc))
 
@@ -643,10 +665,13 @@ class UnifiClient(object):
             if path.startswith(prefix):
                 path = path[len(prefix):]
                 break
-        segments = path.split('?')[0].split('/')
+        bare = path.split('?')[0].rstrip('/')
+        # Check the decoded form: the controller decodes %2e%2e and friends,
+        # so the guard has to look at the same string it will serve.
+        segments = [urllib.parse.unquote(segment) for segment in bare.split('/')]
         if any(segment in ('..', '.') for segment in segments):
             raise UnifiError('raw path may not traverse directories')
-        if path.split('?')[0] in AUTH_PATHS:
+        if bare in AUTH_PATHS or bare + '/' in AUTH_PATHS:
             raise UnifiError('authentication endpoints are not reachable through raw')
         self.connect()
         response = self._authorized(method, self.api_url(path), payload)

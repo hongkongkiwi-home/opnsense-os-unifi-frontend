@@ -178,6 +178,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.admins})
         if path == '/api/s/default/stat/rogueap':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.rogue_aps})
+        if path == '/api/s/default/stat/sessions':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
+                {'start': 1700000000, 'proto_name': 'TCP', 'src_ip': '10.0.0.5',
+                 'src_port': 44300, 'dst_ip': '1.2.3.4', 'dst_port': 443,
+                 'bytes': 12345}]})
+        if path == '/api/s/default/get/setting':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
+                {'key': 'super_snmp', '_id': 's1'}, {'key': 'super_mgmt', '_id': 's2'}]})
         if path == '/api/s/default/stat/report/daily.site':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.daily_stats,
                                     'query': self._query()})

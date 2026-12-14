@@ -239,9 +239,14 @@ impl ProxyServer {
     }
 
     async fn connect_upstream(&self) -> Result<Client, Fail> {
-        let tcp = TcpStream::connect((self.upstream.host.as_str(), self.upstream.port))
-            .await
-            .map_err(|error| Fail::Http(502, format!("controller unreachable: {}", error)))?;
+        // A hung controller must not hold client connections open forever.
+        let tcp = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            TcpStream::connect((self.upstream.host.as_str(), self.upstream.port)),
+        )
+        .await
+        .map_err(|_| Fail::Http(502, "controller connection timed out".to_string()))?
+        .map_err(|error| Fail::Http(502, format!("controller unreachable: {}", error)))?;
         if let Some(connector) = &self.connector {
             let name = tls::server_name(&self.upstream.host)
                 .map_err(|message| Fail::Http(502, message))?;

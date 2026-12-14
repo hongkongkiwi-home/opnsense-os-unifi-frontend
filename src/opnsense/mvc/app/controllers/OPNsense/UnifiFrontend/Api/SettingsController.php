@@ -35,7 +35,7 @@ use OPNsense\UnifiFrontend\Client;
 class SettingsController extends ApiMutableModelControllerBase
 {
     protected static $internalModelName = 'unifi';
-    protected static $internalModelClass = '\OPNsense\UnifiFrontend\Unifi';
+    protected static $internalModelClass = '\OPNsense\UnifiFrontend\UnifiFrontend';
 
     /**
      * Saving settings regenerates the JSON the helper scripts read, so the

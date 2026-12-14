@@ -272,6 +272,9 @@ class RegistryCoverageTests(ControllerTestCase):
         client = self.client()
         self.assertEqual(client.resource_list('admins')[0]['role'], 'superadmin')
         self.assertEqual(client.resource_list('rogue_aps')[0]['ssid'], 'nextdoor')
+        self.assertEqual(client.resource_list('sessions')[0]['bytes'], 12345)
+        self.assertEqual(client.resource_list('system_settings')[0]['key'],
+                         'super_snmp')
         with self.assertRaises(unifi_api.UnifiError):
             client.resource_add('admins', {'name': 'nope'})
 

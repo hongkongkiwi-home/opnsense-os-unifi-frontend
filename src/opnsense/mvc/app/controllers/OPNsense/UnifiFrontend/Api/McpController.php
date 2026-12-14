@@ -44,7 +44,7 @@ class McpController extends ApiControllerBase
      */
     public function statusAction()
     {
-        $model = new Unifi();
+        $model = new UnifiFrontend();
         $result = (new Client())->call('mcp_status');
         // The helper prints its own {"ok": ...} envelope, so status fields
         // sit at the top level, not under "data".
@@ -75,7 +75,7 @@ class McpController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status' => 'failed', 'message' => 'POST required'];
         }
-        $model = new Unifi();
+        $model = new UnifiFrontend();
         if ((string)$model->mcp->enabled !== '1') {
             return ['status' => 'failed', 'message' => 'enable the MCP server first'];
         }
@@ -125,13 +125,14 @@ class McpController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status' => 'failed', 'message' => 'POST required'];
         }
-        $model = new Unifi();
+        $model = new UnifiFrontend();
         $wasRunning = (new Client())->call('mcp_status');
         $problem = $this->rotateToken($model);
         if ($problem !== null) {
             return ['status' => 'failed', 'message' => $problem];
         }
-        if (!empty($wasRunning['data']['running'])) {
+        // The helper envelope is flat: running sits at the top level.
+        if (!empty($wasRunning['running'])) {
             (new Client())->call('mcp_restart');
         }
         return $this->statusAction();

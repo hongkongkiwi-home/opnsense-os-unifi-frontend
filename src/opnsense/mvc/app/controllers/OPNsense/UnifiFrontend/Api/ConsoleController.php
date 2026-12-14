@@ -45,7 +45,7 @@ class ConsoleController extends ApiControllerBase
 
     public function statusAction()
     {
-        $model = new Unifi();
+        $model = new UnifiFrontend();
         $result = (new Client())->call('proxy_status');
         // The proxy helper prints its own {"ok": ...} envelope, so the
         // status fields sit at the top level, not under "data".
@@ -75,7 +75,7 @@ class ConsoleController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status' => 'failed', 'message' => 'POST required'];
         }
-        $model = new Unifi();
+        $model = new UnifiFrontend();
         if ((string)$model->console->enabled !== '1') {
             return ['status' => 'failed', 'message' => 'enable the console proxy first'];
         }

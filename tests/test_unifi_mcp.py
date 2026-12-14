@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline suite for the optional MCP server (unifi_mcp.py).
+"""Offline suite for the optional MCP server (unifi_frontend_mcp.py).
 
 Runs the JSON-RPC dispatcher directly and drives a real server bound to an
 ephemeral localhost port, so no UniFi controller is ever contacted.
@@ -9,7 +9,10 @@ Run: python3 tests/test_unifi_mcp.py
 
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -26,6 +29,13 @@ sys.path.insert(0, SCRIPTS)
 import unifi_frontend_mcp as unifi_mcp  # noqa: E402
 
 TOKEN = 'unit-test-token'
+
+
+def free_port():
+    import socket
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
 
 
 def make_config(**overrides):
@@ -274,7 +284,7 @@ class StreamableHttpTests(unittest.TestCase):
         return session_id
 
     def test_health_is_open_but_mcp_needs_auth(self):
-        response, data = self.server.get('/__unifi_mcp/health')
+        response, data = self.server.get(unifi_mcp.HEALTH_PATH)
         self.assertEqual(response.status, 200)
         self.assertTrue(json.loads(data)['ok'])
         response, _ = self.server.post('/mcp', {'jsonrpc': '2.0', 'id': 1,
@@ -454,6 +464,121 @@ class LifecycleTests(unittest.TestCase):
             finally:
                 app.stop()
         self.assertNotIn(session.id, app.sessions)
+
+
+class MalformedRequestTests(unittest.TestCase):
+    """Non-dict params and invalid ids must yield clean JSON-RPC errors."""
+
+    def setUp(self):
+        self.app = unifi_mcp.McpServer({
+            'enabled': True,
+            'listen': '127.0.0.1',
+            'port': 0,
+            'token': TOKEN,
+            'controller_config': os.path.join(HERE, 'does-not-exist.json'),
+        })
+        self.session = self.app.session_create()
+
+    def tearDown(self):
+        self.app.stop()
+
+    def test_non_dict_params_is_invalid_request(self):
+        response = self.app.handle_message(
+            self.session,
+            {'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call',
+             'params': ['not', 'a', 'dict']})
+        self.assertEqual(response['error']['code'], -32602)
+
+    def test_notification_with_request_method_is_silent(self):
+        # An id-less message is a notification and must not be answered.
+        response = self.app.handle_message(
+            self.session,
+            {'jsonrpc': '2.0', 'method': 'initialize'})
+        self.assertIsNone(response)
+
+    def test_internal_errors_still_answer(self):
+        with unittest.mock.patch.object(
+                self.app.tools, 'descriptors',
+                side_effect=RuntimeError('boom')):
+            response = self.app.handle_message(
+                self.session,
+                {'jsonrpc': '2.0', 'id': 9, 'method': 'tools/list'})
+        self.assertEqual(response['error']['code'], -32603)
+        self.assertIn('boom', response['error']['message'])
+
+
+class DaemonLifecycleTests(unittest.TestCase):
+    """start/stop/status via the pidfile, exactly what configd calls."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='unifi-mcp-life-')
+        self.script = os.path.join(
+            ROOT, 'src', 'opnsense', 'scripts', 'OPNsense', 'UnifiFrontend',
+            'unifi_frontend_mcp.py')
+        self.config = os.path.join(self.tmp, 'mcp.json')
+        self.pidfile = os.path.join(self.tmp, 'mcp.pid')
+        self.logfile = os.path.join(self.tmp, 'mcp.log')
+
+    def tearDown(self):
+        self.run_command('stop')
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_config(self, **overrides):
+        config = {
+            'enabled': True,
+            'listen': '127.0.0.1',
+            'port': free_port(),
+            'read_only': True,
+            'token': TOKEN,
+            'controller_config': os.path.join(HERE, 'does-not-exist.json'),
+            'allow_cidrs': [],
+        }
+        config.update(overrides)
+        with open(self.config, 'w') as handle:
+            json.dump(config, handle)
+        return config
+
+    def run_command(self, command):
+        result = subprocess.run(
+            [sys.executable, self.script, command, '--config', self.config,
+             '--pidfile', self.pidfile, '--logfile', self.logfile],
+            capture_output=True, timeout=30)
+        if not result.stdout:
+            return {}
+        return json.loads(result.stdout.decode('utf-8'))
+
+    def test_start_stop_status_lifecycle(self):
+        config = self.write_config()
+        started = self.run_command('start')
+        self.assertTrue(started['ok'], started)
+        self.assertIn('pid', started)
+        self.assertFalse(os.path.exists(os.path.join(
+            self.tmp, 'parent-check')))  # parent exited, no stray serves
+        deadline = time.time() + 15
+        status = {}
+        while time.time() < deadline:
+            status = self.run_command('status')
+            if status.get('running'):
+                break
+            time.sleep(0.2)
+        self.assertTrue(status.get('running'), status)
+        self.assertEqual(status['pid'], started['pid'])
+        self.assertEqual(status['port'], config['port'])
+        self.assertTrue(status['has_token'])
+        again = self.run_command('start')
+        self.assertTrue(again['already_running'])
+        stopped = self.run_command('stop')
+        self.assertTrue(stopped['stopped'])
+        self.assertFalse(os.path.exists(self.pidfile))
+        after = self.run_command('status')
+        self.assertFalse(after['running'])
+
+    def test_disabled_config_refuses_to_start(self):
+        self.write_config(enabled=False)
+        result = self.run_command('start')
+        self.assertFalse(result['ok'])
+        self.assertIn('disabled', result['error'])
+
 
 
 if __name__ == '__main__':

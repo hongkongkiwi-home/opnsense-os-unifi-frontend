@@ -50,10 +50,10 @@ except ImportError:  # pragma: no cover - both scripts install together
     unifi_api = None
 
 DEFAULT_CONFIG = '/usr/local/etc/unifi-frontend/mcp.json'
-DEFAULT_PIDFILE = '/var/run/unifi_mcp.pid'
-DEFAULT_LOG = '/var/log/unifi_mcp.log'
+DEFAULT_PIDFILE = '/var/run/unifi_frontend_mcp.pid'
+DEFAULT_LOG = '/var/log/unifi_frontend_mcp.log'
 MAX_BODY = 1024 * 1024
-HEALTH_PATH = '/__unifi_mcp/health'
+HEALTH_PATH = '/__unifi_frontend_mcp/health'
 STREAMABLE_PATH = '/mcp'
 SSE_PATH = '/sse'
 MESSAGE_PATH = '/message'
@@ -109,6 +109,10 @@ def client_allowed(peer, allow_cidrs):
         address = ipaddress.ip_address(peer)
     except ValueError:
         return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        # A dual-stack listener hands IPv4 peers over as ::ffff:a.b.c.d;
+        # compare them against IPv4 CIDRs in their native form.
+        address = address.ipv4_mapped
     for entry in allow_cidrs:
         try:
             if address in ipaddress.ip_network(entry, strict=False):
@@ -165,6 +169,18 @@ IDENTIFIER_ARG = {'type': 'string', 'description': 'Object `_id` or name, as ret
 PAYLOAD_ARG = {'type': 'object', 'description': 'Fields to write; check unifi_registry for the editable field names'}
 
 
+def _registry_with_mode():
+    registry = unifi_api.registry()
+    for name, entry in registry.items():
+        entry['api_key_ready'] = bool(entry.get('api_key_path'))
+    return registry
+
+
+READ_ONLY_TOOLS = {'unifi_registry', 'unifi_describe', 'unifi_health',
+                   'unifi_list', 'unifi_get'}
+DESTRUCTIVE_TOOLS = {'unifi_delete'}
+
+
 def _check_read_only(table, name=None, resource=None):
     if table.read_only:
         raise ToolRefused('the MCP server runs in read-only mode; clear '
@@ -180,8 +196,9 @@ def _resource(table, name):
 class ToolTable(object):
     """Tool descriptors plus the dispatcher behind tools/call."""
 
-    def __init__(self, read_only):
+    def __init__(self, read_only, controller_config=None):
         self.read_only = bool(read_only)
+        self.controller_config = controller_config
         self.tools = self._build()
 
     # -- client helpers -----------------------------------------------------
@@ -203,7 +220,10 @@ class ToolTable(object):
             raise ToolRefused(str(exc))
         if site:
             config['site'] = str(site)
-        timeout = int(config.get('timeout') or 20)
+        try:
+            timeout = int(config.get('timeout') or 20)
+        except (TypeError, ValueError):
+            timeout = 20
         return unifi_api.UnifiClient(config, timeout=timeout)
 
     # -- schemas and handlers -----------------------------------------------
@@ -215,9 +235,11 @@ class ToolTable(object):
             {
                 'name': 'unifi_registry',
                 'description': 'List the UniFi resource types this plugin '
-                               'exposes, with display columns and editable fields.',
+                               'exposes, with display columns and editable '
+                               'fields. api_key_ready marks the resources '
+                               'readable with an API key alone.',
                 'inputSchema': _schema({}),
-                'handler': lambda table, args: unifi_api.registry(),
+                'handler': lambda table, args: _registry_with_mode(),
             },
             {
                 'name': 'unifi_describe',
@@ -286,7 +308,8 @@ class ToolTable(object):
             },
             {
                 'name': 'unifi_device_command',
-                'description': 'Run a device action such as restart, upgrade or locate.',
+                'description': 'Run a device action: restart, locate, upgrade, adopt, '
+                               'force-adopt, speedtest, speak or forget.',
                 'inputSchema': _schema({
                     'identifier': {'type': 'string', 'description': 'Device MAC address'},
                     'action': {'type': 'string', 'enum': device_actions},
@@ -296,11 +319,13 @@ class ToolTable(object):
             },
             {
                 'name': 'unifi_client_command',
-                'description': 'Run a client action such as block-sta, unblock-sta '
-                               'or kick-sta.',
+                'description': 'Run a client action: block-sta, unblock-sta, '
+                               'kick-sta, forget-sta or authorize-guest.',
                 'inputSchema': _schema({
                     'identifier': {'type': 'string', 'description': 'Client MAC address'},
                     'action': {'type': 'string', 'enum': client_actions},
+                    'minutes': {'type': 'integer',
+                                'description': 'Guest minutes for authorize-guest (default 480)'},
                     'site': dict(SITE_ARG),
                 }, required=['identifier', 'action']),
                 'handler': self._client_command,
@@ -373,7 +398,10 @@ class ToolTable(object):
     def _client_command(self, table, args):
         _check_read_only(table)
         client = table.new_client(args)
-        return client.client_command(str(args['identifier']), str(args['action']))
+        minutes = args.get('minutes')
+        return client.client_command(str(args['identifier']),
+                                     str(args['action']),
+                                     int(minutes) if minutes is not None else None)
 
     def _raw(self, table, args):
         method = str(args.get('method') or 'GET').upper()
@@ -385,10 +413,20 @@ class ToolTable(object):
     # -- tools/call surface --------------------------------------------------
 
     def descriptors(self):
-        return [{'name': tool['name'],
-                 'description': tool['description'],
-                 'inputSchema': tool['inputSchema']}
-                for tool in self.tools]
+        out = []
+        for tool in self.tools:
+            descriptor = {'name': tool['name'],
+                          'description': tool['description'],
+                          'inputSchema': tool['inputSchema']}
+            annotations = {}
+            if tool['name'] in READ_ONLY_TOOLS:
+                annotations['readOnlyHint'] = True
+            if tool['name'] in DESTRUCTIVE_TOOLS:
+                annotations['destructiveHint'] = True
+            if annotations:
+                descriptor['annotations'] = annotations
+            out.append(descriptor)
+        return out
 
     def _validate(self, arguments, schema):
         required = schema.get('required') or []
@@ -423,6 +461,16 @@ class ToolTable(object):
         except unifi_api.UnifiError as exc:
             return {'content': [{'type': 'text', 'text': str(exc)}],
                     'isError': True}
+        def sanitize(value):
+            if isinstance(value, float) and (value != value or value in (float('inf'), float('-inf'))):
+                return None
+            if isinstance(value, dict):
+                return {key: sanitize(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [sanitize(item) for item in value]
+            return value
+
+        result = sanitize(result)
         text = json.dumps(result)
         return {'content': [{'type': 'text', 'text': text}],
                 'structuredContent': result}
@@ -452,7 +500,7 @@ class McpServer(object):
 
     def __init__(self, config):
         if unifi_api is None:
-            raise McpError('unifi_api.py is missing next to unifi_mcp.py')
+            raise McpError('unifi_api.py is missing next to unifi_frontend_mcp.py')
         self.listen = config.get('listen') or '127.0.0.1'
         # An explicit 0 binds an ephemeral port (used by the tests); only a
         # missing key falls back to the default.
@@ -532,33 +580,40 @@ class McpServer(object):
         method = message.get('method')
         if not isinstance(method, str):
             return rpc_error(-32600, 'missing JSON-RPC method')
-        notification = 'id' not in message
         msg_id = message.get('id')
         session.touch()
-
-        if method == 'initialize':
-            return self._initialize(message.get('params') or {}, session, msg_id)
+        # Spec: a message without a valid id is a notification and must
+        # never be answered, whatever its method claims to be.
+        if msg_id is None or isinstance(msg_id, bool) \
+                or not isinstance(msg_id, (str, int, float)):
+            return None
         if method in ('notifications/initialized', 'initialized'):
             return None
-        if notification:
-            # The only client notifications this server could act on are
-            # lifecycle ones; everything else needs no acknowledgement.
+        if method.startswith('notifications/'):
             return None
-
+        params = message.get('params')
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            return rpc_error(-32602, 'params must be an object', msg_id)
         try:
             if method == 'ping':
                 return self._result({}, msg_id)
+            if method == 'initialize':
+                return self._initialize(params, session, msg_id)
             if method == 'tools/list':
                 return self._result({'tools': self.tools.descriptors()}, msg_id)
             if method == 'tools/call':
-                params = message.get('params') or {}
                 result = self.tools.call(params.get('arguments'),
                                          params.get('name'))
                 return self._result(result, msg_id)
             raise RpcError(-32601, 'method not found: %s' % method)
         except RpcError as exc:
             return rpc_error(exc.code, exc.message, msg_id)
-
+        except unifi_api.UnifiError as exc:
+            return rpc_error(-32603, 'controller error: %s' % exc, msg_id)
+        except Exception as exc:  # internal errors still need a response
+            return rpc_error(-32603, 'internal error: %s' % exc, msg_id)
     def handle_payload(self, session, payload):
         """Dispatch one POST body; returns a dict, a list of dicts, or None."""
         if isinstance(payload, list):
@@ -616,19 +671,22 @@ class McpHTTPServer(ThreadingHTTPServer):
         exc = sys.exc_info()[1]
         if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError)):
             return
-        sys.stderr.write('unifi_mcp: request from %s failed: %r\n'
+        sys.stderr.write('unifi_frontend_mcp: request from %s failed: %r\n'
                          % (client_address, exc))
 
 
 class McpHandler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
-    server_version = 'unifi_mcp'
+    server_version = 'unifi-frontend-mcp'
 
     # -- plumbing ------------------------------------------------------
 
     def log_message(self, fmt, *args):
-        sys.stderr.write('unifi_mcp: %s %s\n' % (self.address_string(),
-                                                 fmt % args))
+        # The legacy SSE transport carries the session id in the query
+        # string; keep it out of the log.
+        line = (fmt % args).split('?', 1)[0]
+        sys.stderr.write('unifi_frontend_mcp: %s %s\n'
+                         % (self.address_string(), line))
 
     @property
     def app(self):
@@ -657,16 +715,24 @@ class McpHandler(BaseHTTPRequestHandler):
         self._send_json(status, None, extra_headers)
 
     def _read_body(self):
+        if self.headers.get('Transfer-Encoding', '').lower() == 'chunked':
+            self.close_connection = True
+            return None, rpc_error(-32600, 'chunked bodies are not accepted')
         length = self.headers.get('Content-Length')
         if length is None:
+            self.close_connection = True
             return None, rpc_error(-32600, 'missing Content-Length')
         try:
             remaining = int(length)
         except ValueError:
+            self.close_connection = True
             return None, rpc_error(-32600, 'bad Content-Length')
         if remaining <= 0:
             return b'', None
         if remaining > MAX_BODY:
+            # The body stays unread on the socket; closing the connection is
+            # the only way to keep the next request from parsing garbage.
+            self.close_connection = True
             return None, rpc_error(-32600, 'request body too large')
         return self.rfile.read(remaining), None
 
@@ -838,6 +904,12 @@ def load_config(path):
         raise McpError('%s is not valid JSON: %s' % (path, exc))
     if not isinstance(config, dict):
         raise McpError('%s must contain a JSON object' % path)
+    try:
+        # The token lives here; the template engine writes with the system
+        # umask, so tighten the mode on every run.
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     return config
 
 
@@ -858,14 +930,29 @@ def process_alive(pid):
 
 
 def daemonize(pidfile, logfile):
+    """Double fork; the original caller gets the daemon pid via a pipe so
+    it can print the envelope configd needs. Only the daemon child returns
+    (with ''), the parent and the intermediate fork never do."""
+    read_fd, write_fd = os.pipe()
     first = os.fork()
     if first > 0:
+        os.close(write_fd)
+        reported = b''
+        try:
+            reported = os.read(read_fd, 16)
+        except OSError:
+            pass
+        os.close(read_fd)
         os.waitpid(first, 0)
-        return
+        return reported.decode().strip()
+    os.close(read_fd)
     os.setsid()
     second = os.fork()
     if second > 0:
+        os.write(write_fd, str(second).encode())
+        os.close(write_fd)
         os._exit(0)
+    os.close(write_fd)
     os.chdir('/')
     os.umask(0o022)
     for stream in ('stdin', 'stdout', 'stderr'):
@@ -894,10 +981,14 @@ def command_serve(args):
     if args.port:
         config['port'] = args.port
     if not (config.get('token') or '').strip():
-        sys.stderr.write('unifi_mcp: no token configured; MCP paths refuse '
+        sys.stderr.write('unifi_frontend_mcp: no token configured; MCP paths refuse '
                          'requests until one is set in the plugin settings\n')
-    httpd = build_server(config)
-    sys.stderr.write('unifi_mcp: listening on %s:%s (read_only=%s)\n'
+    try:
+        httpd = build_server(config)
+    except OSError as exc:
+        raise McpError('cannot listen on %s:%s: %s'
+                       % (config.get('listen'), config.get('port'), exc))
+    sys.stderr.write('unifi_frontend_mcp: listening on %s:%s (read_only=%s)\n'
                      % (httpd.app.listen, httpd.app.port, httpd.app.read_only))
     sys.stderr.flush()
 
@@ -928,7 +1019,10 @@ def command_start(args):
     if not config.get('enabled', False):
         print(json.dumps({'ok': False, 'error': 'MCP server disabled in configuration'}))
         return 1
-    daemonize(args.pidfile, args.logfile)
+    pid = daemonize(args.pidfile, args.logfile)
+    if pid:
+        print(json.dumps({'ok': True, 'pid': int(pid)}))
+        return 0
     return command_serve(args)
 
 
@@ -949,6 +1043,19 @@ def command_stop(args):
         if not process_alive(pid):
             break
         time.sleep(0.1)
+    if process_alive(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        for _ in range(10):
+            if not process_alive(pid):
+                break
+            time.sleep(0.1)
+    if process_alive(pid):
+        print(json.dumps({'ok': False, 'stopped': False,
+                          'reason': 'process did not exit', 'pid': pid}))
+        return 1
     try:
         os.unlink(args.pidfile)
     except OSError:

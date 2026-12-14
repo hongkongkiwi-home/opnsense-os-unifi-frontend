@@ -11,14 +11,14 @@
         <name>UniFi console proxy</name>
         <description>Start and stop the UniFi console proxy</description>
         <patterns>
-            <pattern>api/unifi/console/*</pattern>
+            <pattern>api/unifi-frontend/console/*</pattern>
         </patterns>
     </page-services-unifi-console>
     <page-services-unifi-mcp>
         <name>UniFi MCP server</name>
         <description>Start, stop and configure the UniFi MCP server</description>
         <patterns>
-            <pattern>api/unifi/mcp/*</pattern>
+            <pattern>api/unifi-frontend/mcp/*</pattern>
         </patterns>
     </page-services-unifi-mcp>
 </acl>
