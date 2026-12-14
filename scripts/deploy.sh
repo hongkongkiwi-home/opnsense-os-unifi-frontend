@@ -12,16 +12,21 @@ CTL_SOCK="$CTL_DIR/ssh.sock"
 SSH_OPTS="-o ControlMaster=auto -o ControlPath=$CTL_SOCK -o ControlPersist=60"
 trap 'ssh -o ControlPath="$CTL_SOCK" -O exit "$HOST" >/dev/null 2>&1 || true; rm -rf "$CTL_DIR"' EXIT
 
-if command -v cargo >/dev/null 2>&1; then
-    echo "==> Building the console proxy daemon..."
+STAGED="$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy"
+BIN_SRC="$REPO_ROOT/dist/unifi-frontend-proxy-freebsd-amd64"
+if [ -f "$BIN_SRC" ]; then
+    echo "==> Staging the cross-built FreeBSD proxy binary..."
+    mkdir -p "$(dirname "$STAGED")"
+    install -m 0755 "$BIN_SRC" "$STAGED"
+elif command -v cargo >/dev/null 2>&1 && [ "$(uname -s)" = "FreeBSD" ]; then
+    echo "==> Building the console proxy daemon natively..."
     (cd "$REPO_ROOT/daemon" && cargo build --release)
-    mkdir -p "$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend"
-    cp "$REPO_ROOT/daemon/target/release/unifi-frontend-proxy" \
-       "$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy"
-    chmod 0755 "$REPO_ROOT/src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy"
+    mkdir -p "$(dirname "$STAGED")"
+    install -m 0755 "$REPO_ROOT/daemon/target/release/unifi-frontend-proxy" "$STAGED"
 else
-    echo "==> cargo not found; deploying without a rebuilt proxy binary"
+    echo "==> WARNING: no $BIN_SRC and not on FreeBSD; deploying the staged binary unchanged"
 fi
+chmod 0755 "$STAGED" 2>/dev/null || true
 
 echo "==> Syncing plugin files to $HOST:/usr/local/ ..."
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel -C "$REPO_ROOT/src" -cf - opnsense usr | \
