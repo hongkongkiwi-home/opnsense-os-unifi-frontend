@@ -26,8 +26,23 @@ else
 fi
 chmod 0755 "$STAGE/usr/local/opnsense/scripts/OPNsense/UnifiFrontend/"* \
            "$STAGE/usr/local/etc/rc.d/"* 2>/dev/null
+# Ship the on-box verification script with the package.
+mkdir -p "$STAGE/usr/local/share/os-unifi-frontend"
+install -m 0755 "$REPO_ROOT/scripts/live-check.sh" \
+    "$STAGE/usr/local/share/os-unifi-frontend/live-check.sh"
 (cd "$STAGE" && find usr -type f | sed 's|^|/|' | sort) > "$STAGE/plist"
-cat > "$STAGE/+MANIFEST" <<EOF
+# pkg refuses to install with a mismatched ABI, so never guess silently.
+# OPNsense 25.x-26.x runs a FreeBSD 14 base and build-freebsd.sh links
+# against 14.4-RELEASE; override with ABI=FreeBSD:15:amd64 for a 15-based
+# box. Building on FreeBSD picks the running base automatically.
+if [ -z "${ABI:-}" ]; then
+    if [ "$(uname -s)" = "FreeBSD" ]; then
+        ABI="FreeBSD:$(freebsd-version | cut -d. -f1):amd64"
+    else
+        ABI="FreeBSD:14:amd64"
+    fi
+fi
+(cat > "$STAGE/+MANIFEST" <<EOF
 name: "os-unifi-frontend"
 version: "${VERSION}"
 origin: "net-mgmt/os-unifi-frontend"
@@ -37,7 +52,7 @@ comment: "UniFi controller frontend: devices, clients, WLANs, networks, firewall
 www: "https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend"
 maintainer: "andy@starship.nexus"
 prefix: "/"
-abi: "${ABI:-FreeBSD:15:amd64}"
+abi: "${ABI}"
 desc: "Drives an existing UniFi Network Application from the OPNsense GUI: inventory, WLAN/network/firewall/port-profile/port-forward editing, device and client actions, an embedded console tab served by a Rust TLS proxy, an optional MCP server for agents, and a dashboard widget."
 scripts: {
   post-install: "if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart; fi\\nif [ -f /usr/local/opnsense/mvc/script/run_migrations.php ]; then /usr/local/opnsense/mvc/script/run_migrations.php OPNsense/UnifiFrontend; fi\\nif [ -x /usr/local/sbin/configctl ]; then /usr/local/sbin/configctl template reload OPNsense/UnifiFrontend >/dev/null 2>&1 || true; fi\\nrm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json\\nif [ -f /usr/local/etc/rc.configure_plugins ]; then /usr/local/etc/rc.configure_plugins POST_INSTALL; fi"
@@ -45,6 +60,7 @@ scripts: {
   post-deinstall: "if [ -f /usr/local/etc/rc.configure_plugins ]; then /usr/local/etc/rc.configure_plugins POST_DEINSTALL; fi\\nrm -rf /usr/local/etc/unifi-frontend /var/db/unifi-frontend"
 }
 EOF
+)
 if command -v pkg >/dev/null 2>&1 && [ "$(uname -s)" = "FreeBSD" ]; then
     pkg create -M "$STAGE/+MANIFEST" -r "$STAGE" -p "$STAGE/plist" -o "$OUT_DIR"
     ls -lh "$OUT_DIR"/os-unifi-frontend-*.pkg

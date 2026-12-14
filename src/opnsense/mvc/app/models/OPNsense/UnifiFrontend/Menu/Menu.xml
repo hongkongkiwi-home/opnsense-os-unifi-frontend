@@ -1,10 +1,5 @@
 <menu>
     <Services>
-        <UnifiFrontend>
-            <Visible>True</Visible>
-            <SortOrder>95</SortOrder>
-            <Description>UniFi Frontend</Description>
-            <Url>/ui/unifi-frontend/</Url>
-        </UnifiFrontend>
+        <UnifiFrontend order="95" VisibleName="UniFi Frontend" url="/ui/unifi-frontend/" cssClass="fa fa-wifi fa-fw"/>
     </Services>
 </menu>

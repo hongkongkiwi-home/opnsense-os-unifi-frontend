@@ -172,13 +172,15 @@ $(document).ready(function () {
             var actions = $('<td>').addClass('unifi-actions');
             if (current === 'devices') {
                 actions.append(rowButton('Restart', 'device', row._id || row.mac, 'restart'));
-                actions.append(rowButton('Locate', 'device', row._id || row.mac, 'locate'));
+                actions.append(rowButton('Locate on', 'device', row._id || row.mac, 'locate-on'));
+                actions.append(rowButton('Locate off', 'device', row._id || row.mac, 'locate-off'));
                 actions.append(rowButton('Upgrade', 'device', row._id || row.mac, 'upgrade'));
             } else if (current === 'clients') {
                 actions.append(rowButton(row.blocked ? 'Unblock' : 'Block', 'client', row.mac,
                     row.blocked ? 'unblock-sta' : 'block-sta'));
                 if (!row.blocked) {
                     actions.append(rowButton('Kick', 'client', row.mac, 'kick-sta'));
+                    actions.append(rowButton('Authorize guest', 'client', row.mac, 'authorize-guest'));
                 }
             }
             if (!resource.readonly) {
@@ -206,7 +208,20 @@ $(document).ready(function () {
             }
             var url = '/api/unifi-frontend/resources/' + (kind === 'device' ? 'deviceCommand/' : 'clientCommand/')
                 + encodeURIComponent(identifier) + '/' + encodeURIComponent(command);
-            apiPost(url, {}).then(function () {
+            var payload = {};
+            if (command === 'authorize-guest') {
+                var answer = window.prompt('{{ lang._("Guest access in minutes") }}', '480');
+                if (answer === null) {
+                    return;
+                }
+                answer = answer.trim();
+                if (!/^[0-9]{1,6}$/.test(answer) || Number(answer) < 1 || Number(answer) > 525600) {
+                    window.alert('{{ lang._("Minutes must be a number between 1 and 525600") }}');
+                    return;
+                }
+                payload.minutes = Number(answer);
+            }
+            apiPost(url, payload).then(function () {
                 loadCollection();
             }).catch(showError);
         });

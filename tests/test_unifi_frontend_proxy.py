@@ -109,6 +109,9 @@ class UpstreamHandler(socketserver.BaseRequestHandler):
                 self.server.state.ws_messages.append(data)
                 self.request.sendall(b'echo:' + data)
             return
+        if method == 'HEAD':
+            self._respond('200 OK', b'', {'Content-Length': '123'})
+            return
         if target == '/echo':
             payload = json.dumps({'headers': headers,
                                   'body': body.decode('utf-8', 'replace')}).encode('utf-8')
@@ -134,6 +137,7 @@ class UpstreamHandler(socketserver.BaseRequestHandler):
             ('Content-Length', str(len(body))),
             ('X-Frame-Options', 'DENY'),
             ('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'"),
+            ('Strict-Transport-Security', 'max-age=31536000; includeSubDomains'),
             ('Set-Cookie', 'TOKEN=abc; Path=/; Domain=%s; HttpOnly' % self.server.upstream_host),
             ('Set-Cookie', 'unifises=xyz; Path=/; SameSite=None'),
         ])
@@ -236,6 +240,9 @@ class ProxyTestCase(unittest.TestCase):
         csp = response.getheader('Content-Security-Policy') or ''
         self.assertNotIn('frame-ancestors', csp)
         self.assertIn("default-src 'self'", csp)
+        # The controller's HSTS policy must not pin HTTPS onto the firewall
+        # hostname for every port and service.
+        self.assertIsNone(response.getheader('Strict-Transport-Security'))
 
     def test_cookie_domain_is_stripped(self):
         response, _ = self.fetch('/')
@@ -300,6 +307,42 @@ class ProxyTestCase(unittest.TestCase):
             echoed += sock.recv(4096)
         self.assertIn(b'echo:ping', echoed)
         sock.close()
+
+    def test_websocket_101_keeps_upgrade_framing(self):
+        context = ssl._create_unverified_context()
+        raw = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+        sock = context.wrap_socket(raw, server_hostname='127.0.0.1')
+        sock.sendall(b'GET /ws HTTP/1.1\r\nHost: fw.example.com\r\n'
+                     b'Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = sock.recv(4096)
+            self.assertTrue(chunk, 'proxy closed the upgrade')
+            head += chunk
+        self.assertIn(b'Connection: Upgrade', head)
+        sock.close()
+
+    def test_oversized_body_is_refused_without_hanging(self):
+        header = ('POST /echo HTTP/1.1\r\nHost: x\r\n'
+                  'Content-Length: 99999999999\r\n\r\n').encode('latin-1')
+        context = ssl._create_unverified_context()
+        raw = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+        sock = context.wrap_socket(raw, server_hostname='127.0.0.1')
+        sock.sendall(header)
+        response = b''
+        deadline = time.time() + 10
+        while b'HTTP/1.1' not in response and time.time() < deadline:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        self.assertIn(b'HTTP/1.1', response, 'no error response for oversized body')
+        sock.close()
+
+    def test_head_gets_no_body_read(self):
+        response, body = self.fetch('/', method='HEAD')
+        self.assertEqual(response.status, 200)
+        self.assertEqual(body, b'')
 
     def test_health_is_local(self):
         response, body = self.fetch(HEALTH_PATH)

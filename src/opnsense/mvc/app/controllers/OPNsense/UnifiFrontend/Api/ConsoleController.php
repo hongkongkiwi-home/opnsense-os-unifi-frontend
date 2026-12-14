@@ -53,8 +53,9 @@ class ConsoleController extends ApiControllerBase
         $port = (int)(string)$model->console->port;
         $enabled = (string)$model->console->enabled === '1';
         $url = $this->proxyUrl($port);
-        $response = [
-            'status' => 'ok',
+        // The page and widget unwrap responses into "data"; keep the
+        // envelope shape consistent with Client::envelope().
+        $data = [
             'enabled' => $enabled,
             'running' => $running,
             'port' => $port,
@@ -63,11 +64,11 @@ class ConsoleController extends ApiControllerBase
             'tls_ready' => $this->tlsReady($model),
         ];
         if (!$enabled) {
-            $response['message'] = 'The console proxy is disabled in the settings.';
+            $data['message'] = 'The console proxy is disabled in the settings.';
         } elseif (!$running) {
-            $response['message'] = 'The console proxy is not running.';
+            $data['message'] = 'The console proxy is not running.';
         }
-        return $response;
+        return ['status' => 'ok', 'data' => $data];
     }
 
     public function startAction()
@@ -211,6 +212,10 @@ class ConsoleController extends ApiControllerBase
             return null;
         }
         $refid = (string)$config->system->webgui->{'ssl-certref'};
+        // Field verified against upstream OPNsense: the WebGUI page reads
+        // $config['system']['webgui']['ssl-certref'] and matches it against
+        // $config['cert'][*]['refid'] with base64 crt/prv payloads
+        // (core/src/www/system_advanced_admin.php).
         if ($refid === '' || !isset($config->cert)) {
             return null;
         }

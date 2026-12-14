@@ -4,6 +4,7 @@
 {%- set g = {} -%}
 {%- endif -%}
 {
+    "enabled": {% if (g.get('enabled', '1') or '1') == '1' %}true{% else %}false{% endif %},
     "url": {{ (g.get('url', '') or '')|trim|trim('/')|tojson }},
     "site": {{ (g.get('site', 'default') or 'default')|tojson }},
     "api_key": {{ (g.get('api_key', '') or '')|tojson }},

@@ -25,6 +25,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import ssl
 import sys
 import tempfile
@@ -70,8 +71,15 @@ class Response(object):
     def json(self):
         if not self.body:
             return {}
+
+        def reject_constant(name):
+            raise ValueError('non-finite JSON constant %s' % name)
+
         try:
-            return json.loads(self.body.decode('utf-8', 'replace'))
+            # Bare NaN/Infinity would round-trip into stdout and break the
+            # PHP JSON parser, so refuse them here.
+            return json.loads(self.body.decode('utf-8', 'replace'),
+                              parse_constant=reject_constant)
         except ValueError as exc:
             raise UnifiError('controller returned invalid JSON: %s' % exc, self.status)
 
@@ -226,7 +234,6 @@ RESOURCES = {
     'site_stats_daily': {
         'label': 'Daily site stats',
         'path': 's/{site}/stat/report/daily.site',
-        'api_key_path': 'sites/{site}/stats',
         'readonly': True,
         'timespan_hours': 24,
         'columns': [_col('xtime', 'Time', 'epoch'),
@@ -278,10 +285,11 @@ RESOURCES = {
 }
 
 # Device and client commands, used by the action buttons in the UI.
-DEVICE_COMMANDS = ('restart', 'locate', 'upgrade', 'adopt', 'force-adopt',
-                   'speedtest', 'speak', 'forget')
+DEVICE_COMMANDS = ('restart', 'locate-on', 'locate-off', 'upgrade', 'adopt',
+                   'force-adopt', 'speedtest', 'speak', 'forget')
 CLIENT_COMMANDS = ('block-sta', 'unblock-sta', 'kick-sta', 'forget-sta',
                    'authorize-guest')
+MAC_RE = re.compile(r'^[A-Fa-f0-9]{2}(:[A-Fa-f0-9]{2}){5}$')
 
 
 def _fsync_dir(path):
@@ -304,6 +312,8 @@ def write_private(path, data):
     try:
         with os.fdopen(fd, 'w') as handle:
             handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
         _fsync_dir(directory)
@@ -350,6 +360,9 @@ class UnifiClient(object):
             raise UnifiError('configuration must be a JSON object')
         self.base_url = normalize_origin(config.get('url'))
         self.site = (config.get('site') or 'default').strip() or 'default'
+        # Rendered from the model's general.enabled toggle. Both the GUI and
+        # the MCP server go through this class, so this is the one gate.
+        self.enabled = str(config.get('enabled', True)).lower() not in ('0', 'false', 'no', 'none', '')
         self.api_key = (config.get('api_key') or '').strip()
         self.username = (config.get('username') or '').strip()
         self.password = config.get('password') or ''
@@ -577,6 +590,10 @@ class UnifiClient(object):
 
     def connect(self):
         """Resolve an authentication mode and API root, reusing the session."""
+        if not self.enabled:
+            raise UnifiError(
+                'the UniFi integration is disabled in the plugin settings; '
+                'enable it under Services, UniFi Frontend, Settings')
         if self.api_root and self.mode:
             return self
         state = self._load_state()
@@ -635,19 +652,35 @@ class UnifiClient(object):
     def api_url(self, path):
         self.connect()
         path = path.lstrip('/')
-        return '%s/%s' % (self.api_root, path.format(site=self.site))
+        # Literal substitution: raw() accepts user paths, and str.format
+        # would raise KeyError on any other brace pair in them.
+        return '%s/%s' % (self.api_root, path.replace('{site}', self.site))
 
-    def get(self, path):
-        response = self._authorized('GET', self.api_url(path))
-        if response.status >= 400:
-            raise self._error_from(response, 'request failed')
-        return response.json()
-
-    def call(self, method, path, payload=None):
+    def _once(self, method, path, payload=None):
         response = self._authorized(method, self.api_url(path), payload)
         if response.status >= 400:
             raise self._error_from(response, 'request failed')
         return response.json()
+
+    def get(self, path):
+        return self._retry('GET', path)
+
+    def call(self, method, path, payload=None):
+        return self._retry(method, path, payload)
+
+    def _retry(self, method, path, payload=None, retried=False):
+        """One attempt, then one retry with a fresh session: the cached
+        session can die between the connect() probe and this call (the
+        controller may have restarted, or the CSRF token rotated)."""
+        try:
+            return self._once(method, path, payload)
+        except UnifiError as exc:
+            if retried or self.mode != 'session':
+                raise
+            if exc.status not in (401, 403):
+                raise
+            self._forget_state()
+            return self._retry(method, path, payload, retried=True)
 
     def raw(self, method, path, payload=None):
         """Call an arbitrary API root-relative path.
@@ -671,7 +704,8 @@ class UnifiClient(object):
         segments = [urllib.parse.unquote(segment) for segment in bare.split('/')]
         if any(segment in ('..', '.') for segment in segments):
             raise UnifiError('raw path may not traverse directories')
-        if bare in AUTH_PATHS or bare + '/' in AUTH_PATHS:
+        decoded = urllib.parse.unquote(bare)
+        if bare in AUTH_PATHS or decoded in AUTH_PATHS:
             raise UnifiError('authentication endpoints are not reachable through raw')
         self.connect()
         response = self._authorized(method, self.api_url(path), payload)
@@ -694,6 +728,8 @@ class UnifiClient(object):
         }
         try:
             data = self.get('sites?limit=50' if self.mode == 'api-key' else 'self/sites')
+            if not isinstance(data, dict):
+                data = {'data': data}
             entries = data.get('data')
             if isinstance(entries, list):
                 info['sites'] = [entry.get('name') for entry in entries
@@ -723,10 +759,12 @@ class UnifiClient(object):
         if self.mode == 'api-key':
             mapped = resource.get('api_key_path')
             if not mapped:
+                covered = sorted(key for key, r in RESOURCES.items()
+                                 if r.get('api_key_path'))
                 raise UnifiError(
                     '%s is only served by the classic API: add a local '
-                    'account in the plugin settings (an API key covers site '
-                    'and inventory reads only)' % name)
+                    'account in the plugin settings (the integration API '
+                    'covers %s reads only)' % (name, ', '.join(covered)))
             return mapped
         return resource['path']
 
@@ -738,6 +776,8 @@ class UnifiClient(object):
             start = end - int(resource['timespan_hours']) * 3600
             path += '?start=%d&end=%d' % (start, end)
         data = self.get(path)
+        if not isinstance(data, dict):
+            data = {'data': data}
         entries = data.get('data')
         if isinstance(entries, list):
             return entries
@@ -748,6 +788,8 @@ class UnifiClient(object):
         path = self._resource_path(name)
         if resource.get('singleton'):
             data = self.get(path)
+            if not isinstance(data, dict):
+                data = {'data': data}
             entries = data.get('data')
             if isinstance(entries, list):
                 for entry in entries:
@@ -756,6 +798,8 @@ class UnifiClient(object):
                 raise UnifiError('no %s entry with id %s' % (name, identifier), 404)
             return entries or {}
         data = self.get(path + '/' + urllib.parse.quote(identifier, safe=''))
+        if not isinstance(data, dict):
+            data = {'data': data}
         entries = data.get('data')
         if isinstance(entries, list) and entries:
             return entries[0]
@@ -765,12 +809,16 @@ class UnifiClient(object):
         resource = self.resource(name)
         if resource.get('readonly'):
             raise UnifiError('%s is read-only' % name)
+        if not isinstance(payload, dict):
+            raise UnifiError('payload must be a JSON object')
         return self.call('POST', self._resource_path(name), payload)
 
     def resource_set(self, name, identifier, payload):
         resource = self.resource(name)
         if resource.get('readonly'):
             raise UnifiError('%s is read-only' % name)
+        if not isinstance(payload, dict):
+            raise UnifiError('payload must be a JSON object')
         path = resource.get('set_path') or (self._resource_path(name) + '/{identifier}')
         if '{identifier}' in path:
             path = path.replace('{identifier}', urllib.parse.quote(identifier, safe=''))
@@ -797,8 +845,23 @@ class UnifiClient(object):
         if action not in DEVICE_COMMANDS:
             raise UnifiError('unknown device action %r' % action)
         self._require_classic('device commands')
+        mac = self._device_mac(device_id)
         return self.call('POST', 's/{site}/cmd/devmgr',
-                         {'cmd': action, 'mac': device_id})
+                         {'cmd': action, 'mac': mac})
+
+    def _device_mac(self, device_id):
+        """cmd/devmgr keys on the device MAC. Row identifiers from the UI
+        are usually _id values, so resolve those through the device list;
+        MAC-shaped identifiers pass through untouched."""
+        if MAC_RE.match(device_id):
+            return device_id
+        for device in self.resource_list('devices'):
+            if device.get('_id') == device_id:
+                mac = device.get('mac')
+                if not mac:
+                    break
+                return mac
+        raise UnifiError('no device found for identifier %r' % device_id)
 
     def client_command(self, mac, action, minutes=None):
         if action not in CLIENT_COMMANDS:

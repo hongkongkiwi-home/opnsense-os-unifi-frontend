@@ -76,7 +76,15 @@ class TemplateTests(unittest.TestCase):
         # underscore option keys are normalised for the helper script
         self.assertEqual(data['controller_type'], 'unifi-os')
         self.assertTrue(data['verify_tls'])
+        self.assertTrue(data['enabled'])
         self.assertEqual(data['timeout'], 25)
+
+    def test_plugin_config_carries_the_enabled_toggle(self):
+        """general.enabled must reach the helper: it gates every request."""
+        config = json.loads(json.dumps(FULL_CONFIG))
+        config['OPNsense']['UnifiFrontend']['general']['enabled'] = '0'
+        data = self.render(PLUGIN, config)
+        self.assertFalse(data['enabled'])
 
     def test_proxy_config_values(self):
         data = self.render(PROXY, FULL_CONFIG)
@@ -145,6 +153,7 @@ class TemplateTests(unittest.TestCase):
             self.assertEqual(plugin['site'], 'default')
             self.assertEqual(plugin['controller_type'], 'auto')
             self.assertTrue(plugin['verify_tls'])
+            self.assertTrue(plugin['enabled'])
             self.assertEqual(plugin['timeout'], 20)
 
             proxy = self.render(PROXY, config)

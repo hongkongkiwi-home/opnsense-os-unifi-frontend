@@ -1,0 +1,45 @@
+# Same checks as scripts/dev-check.sh, plus the FreeBSD cross-compile.
+# The template-render suite needs jinja2, which the pip-managed system
+# python refuses; run it through the repo venv first.
+name: offline-checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install php
+        run: sudo apt-get update && sudo apt-get install -y php-cli
+
+      - name: Venv with jinja2 for the template suite
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install jinja2
+
+      - name: Template renders
+        run: .venv/bin/python tests/test_templates.py
+
+      - name: Offline suites, cargo build, widget and shell syntax
+        run: ./scripts/dev-check.sh
+
+      - name: Rust unit tests
+        run: (cd daemon && cargo test --locked)
+
+  freebsd-proxy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cross-compile the proxy daemon for FreeBSD amd64
+        run: sh scripts/build-freebsd.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unifi-frontend-proxy-freebsd-amd64
+          path: dist/unifi-frontend-proxy-freebsd-amd64
+          retention-days: 14

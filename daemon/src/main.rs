@@ -96,7 +96,7 @@ fn envelope_error(message: &str) {
 }
 
 /// Run the accept loop until SIGTERM or SIGINT.
-fn run_serve(config: &ProxyConfig) -> i32 {
+fn run_serve(config: &ProxyConfig, logfile: &str) -> i32 {
     let server = match proxy::ProxyServer::new(config) {
         Ok(server) => std::sync::Arc::new(server),
         Err(message) => {
@@ -104,8 +104,24 @@ fn run_serve(config: &ProxyConfig) -> i32 {
             return 1;
         }
     };
-    let listen = config.listen.clone();
-    let port = config.port;
+    let listener: std::net::TcpListener = match server.bind(&config.listen, config.port) {
+        Ok(listener) => listener,
+        Err(message) => {
+            eprintln!("unifi-proxy: {}", message);
+            return 1;
+        }
+    };
+    run_serve_prepared(server, listener, logfile)
+}
+
+/// Drive the accept loop on an already-bound listener; a stop signal gets a
+/// short grace window so in-flight writes can flush before exit.
+fn run_serve_prepared(
+    server: std::sync::Arc<proxy::ProxyServer>,
+    listener: std::net::TcpListener,
+    logfile: &str,
+) -> i32 {
+    use tokio::net::TcpListener as AsyncListener;
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -114,27 +130,39 @@ fn run_serve(config: &ProxyConfig) -> i32 {
         }
     };
     runtime.block_on(async move {
-        let (mut sigterm, mut sigint) = match (
+        let (mut sigterm, mut sigint, mut sighup) = match (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),
+            signal(SignalKind::hangup()),
         ) {
-            (Ok(sigterm), Ok(sigint)) => (sigterm, sigint),
+            (Ok(sigterm), Ok(sigint), Ok(sighup)) => (sigterm, sigint, sighup),
             _ => {
                 eprintln!("unifi-proxy: cannot install signal handlers");
-                return;
+                std::process::exit(1);
             }
         };
         tokio::select! {
-            result = server.run(listen, port) => {
+            result = server.run(AsyncListener::from_std(listener).expect("listener conversion")) => {
                 if let Err(message) = result {
+                    eprintln!("unifi-proxy: {}", message);
+                    return 1;
+                }
+            }
+            _ = sigterm.recv() => {
+                // Grace: let active writes and tunnels flush briefly.
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            }
+            _ = sigint.recv() => {}
+            _ = sighup.recv() => {
+                // newsyslog rotated the logfile: reopen fds 1 and 2 so the
+                // daemon keeps logging into the new file.
+                if let Err(message) = daemonize::reopen_logfile(logfile) {
                     eprintln!("unifi-proxy: {}", message);
                 }
             }
-            _ = sigterm.recv() => {}
-            _ = sigint.recv() => {}
         }
-    });
-    0
+        0
+    })
 }
 
 fn cmd_serve(cli: &Cli) -> i32 {
@@ -145,6 +173,12 @@ fn cmd_serve(cli: &Cli) -> i32 {
             return 1;
         }
     };
+    if !config.enabled {
+        // Same gate as `start`: a foreground run must not expose the port
+        // when the console proxy is switched off in the plugin settings.
+        eprintln!("unifi-proxy: proxy disabled in configuration");
+        return 1;
+    }
     let mut config = config;
     if let Some(listen) = &cli.listen {
         config.listen = listen.clone();
@@ -152,7 +186,7 @@ fn cmd_serve(cli: &Cli) -> i32 {
     if let Some(port) = cli.port {
         config.port = port;
     }
-    run_serve(&config)
+    run_serve(&config, &cli.logfile)
 }
 
 fn cmd_start(cli: &Cli) -> i32 {
@@ -183,7 +217,15 @@ fn cmd_start(cli: &Cli) -> i32 {
     if let Some(port) = cli.port {
         config.port = port;
     }
-    let pid = match daemonize::daemonize(&cli.pidfile, &cli.logfile) {
+    let mut prepared: Option<(std::sync::Arc<proxy::ProxyServer>, std::net::TcpListener)> =
+        None;
+    let mut validate = || -> Result<(), String> {
+        let server = proxy::ProxyServer::new(&config)?;
+        let listener = server.bind(&config.listen, config.port)?;
+        prepared = Some((std::sync::Arc::new(server), listener));
+        Ok(())
+    };
+    let pid = match daemonize::daemonize(&cli.pidfile, &cli.logfile, &mut validate) {
         Ok(pid) => pid,
         Err(message) => {
             envelope_error(&message);
@@ -191,11 +233,12 @@ fn cmd_start(cli: &Cli) -> i32 {
         }
     };
     if pid > 0 {
-        // The original caller (configd) gets the daemon pid immediately.
+        // The listener is already bound: this success is real.
         envelope_ok(json_map(&[("pid", json!(pid))]));
         return 0;
     }
-    run_serve(&config)
+    let (server, listener) = prepared.take().expect("daemon prepared its server");
+    run_serve_prepared(server, listener, &cli.logfile)
 }
 
 fn cmd_stop(cli: &Cli) -> i32 {
@@ -225,6 +268,21 @@ fn cmd_stop(cli: &Cli) -> i32 {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if process_alive(pid) {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        for _ in 0..10 {
+            if !process_alive(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if process_alive(pid) {
+        envelope_error(&format!("process {} did not exit", pid));
+        return 1;
     }
     let _ = std::fs::remove_file(&cli.pidfile);
     envelope_ok(json_map(&[

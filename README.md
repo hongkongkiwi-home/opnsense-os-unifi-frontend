@@ -62,7 +62,7 @@ Inside a checkout of [opnsense/plugins](https://github.com/opnsense/plugins):
 git clone https://github.com/opnsense/plugins
 cp -R opnsense-os-unifi-frontend/ opnsense/plugins/net-mgmt/unifi-frontend
 cd opnsense/plugins/net-mgmt/unifi-frontend
-make package            # produces work/pkg/os-unifi-frontend-1.0.0.txz
+make package            # produces work/pkg/os-unifi-frontend-<version>.txz
 ```
 
 On a dev box, build the console-proxy daemon for FreeBSD first:
@@ -82,7 +82,7 @@ sh scripts/deploy.sh root@192.168.30.1
 One-line installer on the firewall (root):
 
 ```sh
-fetch -o - https://raw.githubusercontent.com/hongkongkiwi/opnsense-os-unifi-frontend/main/scripts/install.sh | sh
+fetch -o - https://raw.githubusercontent.com/hongkongkiwi-home/opnsense-os-unifi-frontend/main/scripts/install.sh | sh
 ```
 
 Uninstall: `sh scripts/uninstall.sh` (stops both daemons, removes plugin
@@ -106,10 +106,11 @@ Settings live under **Services → UniFi Frontend → Settings**.
 Enable the console proxy in settings, then start it from the Console tab.
 The tab frames `https://<GUI host>:<port>/` — same hostname as the WebGUI,
 so controller cookies stay first-party. The Rust proxy handles the rest:
-strips `X-Frame-Options` and CSP `frame-ancestors`, rebinds controller
-cookies (`SameSite=None` → `Lax`), rewrites `Origin`/`Referer`, tunnels
-WebSocket upgrades untouched, and forwards POST bodies with their
-`Content-Length` intact.
+strips `X-Frame-Options`, CSP `frame-ancestors` and `Strict-Transport-Security`
+(so the controller cannot pin HTTPS onto the firewall hostname), rebinds
+controller cookies (`SameSite=None` → `Lax`), rewrites `Origin`/`Referer`,
+tunnels WebSocket upgrades (reaped after 30 idle minutes), and forwards POST
+bodies with their `Content-Length` intact.
 
 The port is reachable from anywhere that routes to the firewall: add a
 firewall rule, and set *Allowed source networks* if you want the proxy
@@ -134,6 +135,13 @@ authentication mode, adopted device / client / AP / switch counts, and the
 running state of the console proxy and MCP server. It polls only plugin API
 endpoints covered by the plugin ACL.
 
+Both daemons also appear on the **Services page** and the core dashboard
+**Services widget** (via `plugins.inc.d/unifi_frontend.inc`), where they can
+be started, stopped and restarted; their logs rotate through
+`/etc/newsyslog.conf.d/unifi-frontend`. Turning **Enable UniFi integration**
+off stops every controller request (the helper refuses them), while the
+pages themselves stay visible.
+
 ## Security notes
 
 - The console proxy port has **no application authentication**. Treat it as
@@ -155,6 +163,22 @@ Everything runs offline against a fake controller and a fake TLS upstream:
 ./scripts/dev-check.sh
 ```
 
+The configd template renders need jinja2, which macOS system python blocks
+via PEP 668; dev-check skips that suite when it is missing. Run it in the
+repo venv:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install jinja2
+.venv/bin/python tests/test_templates.py
+```
+
+GitHub Actions runs all of this (plus the FreeBSD cross-compile) on every
+push and PR; the proxy binary is kept as a build artifact.
+
+The .pkg manifest defaults to `abi: FreeBSD:14:amd64` (what
+`build-freebsd.sh` links against, covering OPNsense 25.x/26.x); building on
+FreeBSD picks the running base, and `ABI=` overrides it for anything else.
+
 Coverage: API client (auth modes, session cache, CSRF, CRUD, commands,
 api-key path mapping), proxy integration (frame/CSP/cookie rewriting,
 redirects, chunked bodies, POST bodies, WebSocket echo, health, lifecycle),
@@ -166,10 +190,11 @@ a controller action), and a parse check of the widget script.
 ## Status
 
 Works end to end in the offline suites. Not yet exercised on a live
-OPNsense box or a real controller — the two highest-risk guesses are the
-configd dotted action names (`unifi_frontend.<action>`) and the WebGUI
-certificate export (`system.webgui.ssl-certref`). A lab box pass is the
-next step; see `AGENTS.md` for the full invariant list.
+OPNsense box — the remaining unknown is the configd dotted action naming on
+a real configd, which `sh /usr/local/share/os-unifi-frontend/live-check.sh`
+verifies in one command on the box (the WebGUI certificate export is
+verified against upstream OPNsense source). A lab box pass is the next
+step; see `AGENTS.md` for the full invariant list.
 
 ## Naming
 

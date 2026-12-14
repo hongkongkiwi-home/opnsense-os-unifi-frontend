@@ -1,10 +1,14 @@
 //! Byte-preserving HTTP/1.1 head handling. Headers the proxy does not
 //! rewrite must reach the controller exactly as the browser sent them.
 
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite};
 
 /// Largest request or response head, matching the Python proxy.
 pub const MAX_HEAD: usize = 64 * 1024;
+
+/// Largest body the proxy will buffer or relay (attacker-controlled
+/// Content-Length and chunk sizes must not drive allocation).
+pub const MAX_BODY: usize = 64 * 1024 * 1024;
 
 pub const HEALTH_PATH: &str = "/__unifi_frontend_proxy/health";
 
@@ -14,6 +18,18 @@ pub const DROP_RESPONSE_HEADERS: &[&[u8]] = &[
     b"content-security-policy-report-only",
     b"content-security-policy",
     b"permissions-policy",
+    // Cross-origin isolation headers: COEP require-corp and CORP same-origin
+    // make the browser refuse to load the framed page from the firewall's
+    // origin, which blanks the Console tab just like X-Frame-Options does.
+    b"cross-origin-embedder-policy",
+    b"cross-origin-embedder-policy-report-only",
+    b"cross-origin-resource-policy",
+    // The controller's HSTS policy would pin HTTPS onto the firewall's
+    // hostname: browsers apply HSTS per host across all ports, so it would
+    // also force the WebGUI (or anything else on that host) to HTTPS even
+    // where the admin deliberately serves plain HTTP. The proxy already
+    // terminates TLS, so the console itself loses nothing.
+    b"strict-transport-security",
 ];
 
 pub const HOP_BY_HOP: &[&[u8]] = &[
@@ -41,6 +57,13 @@ pub fn parse_head(raw: &[u8]) -> Result<(String, Headers), String> {
         let (name, value) = line
             .split_once(':')
             .ok_or_else(|| format!("malformed header line: {:?}", line))?;
+        if name.contains('\n') || name.contains('\r')
+            || value.contains('\n') || value.contains('\r')
+        {
+            // Bare CR/LF inside a header is an injection attempt; reject
+            // instead of forwarding a forged header downstream.
+            return Err(format!("malformed header line: {:?}", line));
+        }
         headers.push((
             name.trim().as_bytes().to_vec(),
             value.trim().as_bytes().to_vec(),
@@ -118,6 +141,11 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(
     }
 }
 
+/// Case is handled by the caller; this is a plain byte-substring test.
+pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
 /// First offset of `needle` in `haystack`.
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.len() > haystack.len() {
@@ -164,11 +192,13 @@ pub fn parse_status_line(start: &str) -> Result<u16, String> {
 }
 
 /// Read a chunked body, preserving the original framing bytes, so the bytes
-/// can be replayed to the other side unchanged.
+/// can be replayed to the other side unchanged. Incremental and capped:
+/// declared chunk sizes never drive allocation.
 pub async fn read_chunked<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
+    let mut chunk = [0u8; 8192];
     loop {
         let line = read_crlf_line(reader).await?;
         out.extend_from_slice(&line);
@@ -176,6 +206,10 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(
         let size_field = size_field.split(';').next().unwrap_or("").trim();
         let size = usize::from_str_radix(size_field, 16)
             .map_err(|_| format!("bad chunk size {:?}", size_field))?;
+        let total = size.checked_add(2).ok_or_else(|| "bad chunk size".to_string())?;
+        if out.len() + total > MAX_BODY {
+            return Err("chunked body too large".to_string());
+        }
         if size == 0 {
             loop {
                 let trailer = read_crlf_line(reader).await?;
@@ -185,12 +219,68 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(
                 }
             }
         }
-        let mut data = vec![0u8; size + 2];
-        reader
-            .read_exact(&mut data)
+        let mut remaining = total;
+        while remaining > 0 {
+            let want = remaining.min(chunk.len());
+            reader
+                .read_exact(&mut chunk[..want])
+                .await
+                .map_err(|error| format!("short chunked body: {}", error))?;
+            out.extend_from_slice(&chunk[..want]);
+            remaining -= want;
+        }
+    }
+}
+
+/// Relay a chunked body piece by piece as it arrives (no full buffering),
+/// preserving the original framing bytes.
+pub async fn stream_chunked<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+) -> Result<(), String>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+    let mut chunk = [0u8; 8192];
+    loop {
+        let line = read_crlf_line(reader).await?;
+        writer
+            .write_all(&line)
             .await
-            .map_err(|error| format!("short chunked body: {}", error))?;
-        out.extend_from_slice(&data);
+            .map_err(|_| "client closed".to_string())?;
+        let size_field = String::from_utf8_lossy(&line);
+        let size_field = size_field.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_field, 16)
+            .map_err(|_| format!("bad chunk size {:?}", size_field))?;
+        if size == 0 {
+            loop {
+                let trailer = read_crlf_line(reader).await?;
+                writer
+                    .write_all(&trailer)
+                    .await
+                    .map_err(|_| "client closed".to_string())?;
+                if trailer == b"\r\n" {
+                    return Ok(());
+                }
+            }
+        }
+        let mut remaining = size
+            .checked_add(2)
+            .ok_or_else(|| "bad chunk size".to_string())?;
+        while remaining > 0 {
+            let want = remaining.min(chunk.len());
+            reader
+                .read_exact(&mut chunk[..want])
+                .await
+                .map_err(|error| format!("short chunked body: {}", error))?;
+            writer
+                .write_all(&chunk[..want])
+                .await
+                .map_err(|_| "client closed".to_string())?;
+            remaining -= want;
+        }
     }
 }
 

@@ -26,7 +26,7 @@ LIBRARY = os.path.join(SRC, 'mvc', 'app', 'library', 'OPNsense', 'UnifiFrontend'
 EXPECTED_ACTIONS = {
     'describe': 0, 'registry': 0, 'health': 0,
     'list': 1, 'get': 2, 'add': 2, 'set': 3, 'delete': 2,
-    'device': 2, 'client': 2, 'raw': 2, 'raw_write': 3,
+    'device': 2, 'client': 3, 'raw': 2, 'raw_write': 3,
     'proxy_start': 0, 'proxy_stop': 0, 'proxy_status': 0, 'proxy_restart': 0,
     'mcp_start': 0, 'mcp_stop': 0, 'mcp_status': 0, 'mcp_restart': 0,
 }
@@ -95,6 +95,18 @@ class ActionTests(unittest.TestCase):
     def test_client_allowlist_matches_configd(self):
         self.assertEqual(sorted(unifi_actions()), sorted(EXPECTED_ACTIONS))
 
+    def test_client_command_carries_guest_minutes(self):
+        # The [client] action takes mac, command and guest minutes; the GUI
+        # must send minutes for authorize-guest and the helper must accept
+        # the optional third argument.
+        self.assertEqual(self.actions['client']['parameters'].count('%s'), 3)
+        with open(os.path.join(os.path.dirname(__file__),
+                               '..', 'src', 'opnsense', 'mvc', 'app', 'views',
+                               'OPNsense', 'UnifiFrontend', 'index.volt')) as handle:
+            volt = handle.read()
+        self.assertIn('authorize-guest', volt)
+        self.assertIn('payload.minutes', volt)
+
 
 class XmlTests(unittest.TestCase):
     def test_model_is_valid_xml(self):
@@ -106,8 +118,12 @@ class XmlTests(unittest.TestCase):
 
     def test_menu_points_at_the_controller(self):
         tree = ET.parse(os.path.join(UNIFI, 'Menu', 'Menu.xml'))
-        url = tree.getroot().findtext('./Services/UnifiFrontend/Url')
+        # The menu parser copies XML attributes only (MenuItem::addXmlNode),
+        # so the url must be an attribute, not a child element.
+        node = tree.getroot().find('./Services/UnifiFrontend')
+        url = node.get('url')
         self.assertEqual(url, '/ui/unifi-frontend/')
+        self.assertIsNotNone(node.get('VisibleName'))
 
     def test_acl_covers_pages_and_api(self):
         tree = ET.parse(os.path.join(UNIFI, 'ACL', 'ACL.xml'))
@@ -135,10 +151,53 @@ class TargetTests(unittest.TestCase):
         with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
             lines = [line.strip() for line in handle if line.strip()]
         self.assertTrue(lines)
+        allowed = ('/usr/local/etc/unifi-frontend/', '/etc/newsyslog.conf.d/')
         for line in lines:
             source, target = line.split(':')
             self.assertTrue(os.path.isfile(os.path.join(TEMPLATE_DIR, source)), source)
-            self.assertTrue(target.startswith('/usr/local/etc/unifi-frontend/'), target)
+            self.assertTrue(target.startswith(allowed), target)
+
+    def test_logs_are_rotated_with_newsyslog(self):
+        """The daemon logs must ship a newsyslog rule or they grow forever."""
+        with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
+            targets = dict(
+                line.strip().split(':', 1) for line in handle if line.strip()
+            )
+        self.assertIn('newsyslog.conf', targets)
+        self.assertEqual(targets['newsyslog.conf'], '/etc/newsyslog.conf.d/unifi-frontend')
+        with open(os.path.join(TEMPLATE_DIR, 'newsyslog.conf')) as handle:
+            text = handle.read()
+        self.assertIn('/var/log/unifi_frontend_proxy.log', text)
+        self.assertIn('/var/log/unifi_frontend_mcp.log', text)
+        # Each rule signals its pidfile so the daemons can reopen the log.
+        self.assertIn('/var/run/unifi_frontend_proxy.pid', text)
+        self.assertIn('/var/run/unifi_frontend_mcp.pid', text)
+
+
+class ServiceRegistrationTests(unittest.TestCase):
+    """The plugin's daemons must appear on the Services page and dashboard
+    Services widget, which read pluginctl -S -> plugins.inc.d/<name>.inc."""
+
+    INC = os.path.join(ROOT, 'src', 'usr', 'local', 'etc', 'inc',
+                       'plugins.inc.d', 'unifi_frontend.inc')
+
+    def test_registration_file_exists(self):
+        self.assertTrue(os.path.isfile(self.INC), self.INC)
+
+    def test_services_use_plugin_configd_actions(self):
+        with open(ACTIONS) as handle:
+            sections = set(parse_actions())
+        with open(self.INC) as handle:
+            text = handle.read()
+        self.assertIn('function unifi_frontend_services()', text)
+        for action in ('proxy_start', 'proxy_stop', 'proxy_restart',
+                       'mcp_start', 'mcp_stop', 'mcp_restart'):
+            self.assertIn('unifi_frontend %s' % action, text,
+                          'service registration references %s' % action)
+            self.assertIn(action, sections, '%s missing from configd' % action)
+        for pidfile in ('/var/run/unifi_frontend_proxy.pid',
+                        '/var/run/unifi_frontend_mcp.pid'):
+            self.assertIn(pidfile, text, 'status needs %s' % pidfile)
 
 
 class WiringTests(unittest.TestCase):

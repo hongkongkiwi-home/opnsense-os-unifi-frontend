@@ -876,6 +876,9 @@ class McpHandler(BaseHTTPRequestHandler):
                     item = session.queue.get(timeout=SSE_PING)
                 except queue.Empty:
                     item = ': ping\n\n'
+                    # An idle stream is still alive: keep the sweeper from
+                    # expiring the session under it.
+                    session.touch()
                 if item is SSE_CLOSE:
                     return
                 if isinstance(item, str):
@@ -929,42 +932,72 @@ def process_alive(pid):
     return True
 
 
-def daemonize(pidfile, logfile):
-    """Double fork; the original caller gets the daemon pid via a pipe so
-    it can print the envelope configd needs. Only the daemon child returns
-    (with ''), the parent and the intermediate fork never do."""
+def _report(write_fd, line):
+    try:
+        os.write(write_fd, line.encode('utf-8'))
+    except OSError:
+        pass
+
+
+def daemonize(pidfile, logfile, validate=None):
+    """Double fork; the original caller gets `ok:<pid>` once the daemon is
+    about to serve, or `err:<message>` on any startup failure (including a
+    `validate` callback that binds the server). Only the daemon child
+    returns (with ''), and it keeps the report pipe open for its whole
+    lifetime so the parent's single read stays correct."""
     read_fd, write_fd = os.pipe()
     first = os.fork()
     if first > 0:
         os.close(write_fd)
+        import select
         reported = b''
         try:
-            reported = os.read(read_fd, 16)
+            ready, _, _ = select.select([read_fd], [], [], 15)
+            if ready:
+                reported = os.read(read_fd, 512)
         except OSError:
             pass
         os.close(read_fd)
         os.waitpid(first, 0)
-        return reported.decode().strip()
+        return reported.decode('utf-8', 'replace').strip()
     os.close(read_fd)
     os.setsid()
     second = os.fork()
     if second > 0:
-        os.write(write_fd, str(second).encode())
-        os.close(write_fd)
+        # The grandchild reports for itself after validation; keep the
+        # write end alive across this fork.
         os._exit(0)
-    os.close(write_fd)
     os.chdir('/')
     os.umask(0o022)
     for stream in ('stdin', 'stdout', 'stderr'):
-        target = os.open(os.devnull if stream == 'stdin' else logfile,
-                         os.O_RDONLY if stream == 'stdin' else os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-                         0o640)
+        try:
+            target = os.open(os.devnull if stream == 'stdin' else logfile,
+                             os.O_RDONLY if stream == 'stdin'
+                             else os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                             0o640)
+        except OSError as exc:
+            _report(write_fd, 'err:%s' % exc)
+            os._exit(1)
         os.dup2(target, {'stdin': 0, 'stdout': 1, 'stderr': 2}[stream])
         if target > 2:
             os.close(target)
-    with open(pidfile, 'w') as handle:
-        handle.write(str(os.getpid()))
-    os.chmod(pidfile, 0o644)
+    if validate is not None:
+        try:
+            validate()
+        except Exception as exc:
+            _report(write_fd, 'err:%s' % exc)
+            os._exit(1)
+    try:
+        with open(pidfile, 'w') as handle:
+            handle.write(str(os.getpid()))
+        os.chmod(pidfile, 0o644)
+    except OSError as exc:
+        _report(write_fd, 'err:cannot write pidfile: %s' % exc)
+        os._exit(1)
+    _report(write_fd, 'ok:%d' % os.getpid())
+    # Only the daemon child reaches this: an empty report tells command_start
+    # to go on serving with the prepared server.
+    return ''
 
 
 def build_server(config):
@@ -972,6 +1005,16 @@ def build_server(config):
     httpd = McpHTTPServer((app.listen, app.port), McpHandler, app)
     app.start_sweeper()
     return httpd
+
+
+_PREPARED_SERVER = None
+
+
+def _validate_prepared(config):
+    """Runs in the daemon child after the fork; the server was already
+    bound by the parent pre-fork (forks inherit the socket)."""
+    if _PREPARED_SERVER is None:
+        raise RuntimeError('no prepared server')
 
 
 def command_serve(args):
@@ -983,11 +1026,16 @@ def command_serve(args):
     if not (config.get('token') or '').strip():
         sys.stderr.write('unifi_frontend_mcp: no token configured; MCP paths refuse '
                          'requests until one is set in the plugin settings\n')
-    try:
-        httpd = build_server(config)
-    except OSError as exc:
-        raise McpError('cannot listen on %s:%s: %s'
-                       % (config.get('listen'), config.get('port'), exc))
+    global _PREPARED_SERVER
+    if _PREPARED_SERVER is not None:
+        httpd = _PREPARED_SERVER
+        _PREPARED_SERVER = None
+    else:
+        try:
+            httpd = build_server(config)
+        except OSError as exc:
+            raise McpError('cannot listen on %s:%s: %s'
+                           % (config.get('listen'), config.get('port'), exc))
     sys.stderr.write('unifi_frontend_mcp: listening on %s:%s (read_only=%s)\n'
                      % (httpd.app.listen, httpd.app.port, httpd.app.read_only))
     sys.stderr.flush()
@@ -1001,6 +1049,10 @@ def command_serve(args):
         except ValueError:
             pass
     try:
+        signal.signal(signal.SIGHUP, make_log_reopener(args.logfile))
+    except (AttributeError, ValueError):
+        pass
+    try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -1008,6 +1060,24 @@ def command_serve(args):
         httpd.app.stop()
         httpd.server_close()
     return 0
+
+
+def make_log_reopener(logfile):
+    """Signal handler for SIGHUP: reopen stdout/stderr onto the log file.
+
+    newsyslog rotates /var/log/unifi_frontend_mcp.log and signals the pidfile;
+    without this the daemon keeps writing into the rotated-away inode.
+    """
+    def reopen(*_):
+        try:
+            fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+        except OSError:
+            return
+        os.dup2(fd, 1)
+        os.dup2(fd, 2)
+        if fd > 2:
+            os.close(fd)
+    return reopen
 
 
 def command_start(args):
@@ -1019,10 +1089,30 @@ def command_start(args):
     if not config.get('enabled', False):
         print(json.dumps({'ok': False, 'error': 'MCP server disabled in configuration'}))
         return 1
-    pid = daemonize(args.pidfile, args.logfile)
-    if pid:
-        print(json.dumps({'ok': True, 'pid': int(pid)}))
+    global _PREPARED_SERVER
+    try:
+        # Bind before forking so bind failures reach the caller as a clean
+        # error instead of a false "started".
+        _PREPARED_SERVER = build_server(config)
+    except OSError as exc:
+        print(json.dumps({'ok': False,
+                          'error': 'cannot listen on %s:%s: %s'
+                                   % (config.get('listen'), config.get('port'), exc)}))
+        return 1
+    if not (config.get('token') or '').strip():
+        print(json.dumps({'ok': False,
+                          'error': 'no bearer token configured; rotate one in '
+                                   'the plugin settings before starting'}))
+        return 1
+    report = daemonize(args.pidfile, args.logfile,
+                       validate=lambda: _validate_prepared(config))
+    if report.startswith('ok:'):
+        print(json.dumps({'ok': True, 'pid': int(report[3:])}))
         return 0
+    if report.startswith('err:'):
+        print(json.dumps({'ok': False, 'error': report[4:]}))
+        return 1
+    # An empty report means daemonize returned in the daemon child: serve.
     return command_serve(args)
 
 
@@ -1097,10 +1187,18 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description='MCP server for the os-unifi-frontend plugin', parents=[common])
     sub = parser.add_subparsers(dest='command')
-    # Repeat the common flags on each command so ``serve --config X`` and
-    # ``--config X serve`` both work (configd and scripts use both orders).
+    # Repeat the common flags on each command so ``serve --config X`` also
+    # works. The copies default to SUPPRESS (in a separate parents-parser, so
+    # the shared Action objects do not reset the main defaults), which keeps
+    # ``--config X serve`` working too.
+    sub_flags = argparse.ArgumentParser(add_help=False)
+    sub_flags.add_argument('--config', default=argparse.SUPPRESS)
+    sub_flags.add_argument('--pidfile', default=argparse.SUPPRESS)
+    sub_flags.add_argument('--logfile', default=argparse.SUPPRESS)
+    sub_flags.add_argument('--listen', default=argparse.SUPPRESS)
+    sub_flags.add_argument('--port', type=int, default=argparse.SUPPRESS)
     for name in ('serve', 'start', 'stop', 'status'):
-        sub.add_parser(name, parents=[common])
+        sub.add_parser(name, parents=[sub_flags])
     return parser
 
 

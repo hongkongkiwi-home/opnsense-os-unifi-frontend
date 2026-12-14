@@ -8,7 +8,7 @@
     <field>
         <id>unifi.console.port</id>
         <label>Listen port</label>
-        <type>port</type>
+        <type>text</type>
         <help>Pick a port you are not using elsewhere on the firewall. The same port is used for the iframe URL and for direct browsing.</help>
     </field>
     <field>

@@ -8,7 +8,7 @@
     <field>
         <id>unifi.mcp.port</id>
         <label>Listen port</label>
-        <type>port</type>
+        <type>text</type>
         <help>TCP port for the MCP endpoint. Defaults to 8201, next to the console proxy's 8200.</help>
     </field>
     <field>

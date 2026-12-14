@@ -22,7 +22,8 @@ class ControllerState(object):
         self.logins = 0
         self.requests = []
         self.wlans = [{'_id': 'w1', 'name': 'home'}]
-        self.devices = [{'_id': 'd1', 'name': 'ap-1', 'model': 'U7PG2', 'state': 1}]
+        self.devices = [{'_id': 'd1', 'name': 'ap-1', 'model': 'U7PG2',
+                         'state': 1, 'mac': 'aa:bb:cc:dd:ee:01'}]
         self.sites = [{'name': 'default', 'desc': 'Default'}]
         self.last_write = None
         self.last_query = ''

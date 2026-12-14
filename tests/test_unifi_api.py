@@ -81,6 +81,24 @@ class AuthTests(ControllerTestCase):
         with self.assertRaises(unifi_api.UnifiError):
             client.describe()
 
+    def test_disabled_integration_refuses_every_request(self):
+        """general.enabled=0 must gate the helper before it contacts anything."""
+        client = self.client(enabled=False)
+        for call in (client.describe, client.health,
+                     lambda: client.resource_list('devices')):
+            with self.assertRaises(unifi_api.UnifiError) as caught:
+                call()
+            self.assertIn('disabled', str(caught.exception))
+        self.assertEqual(self.server.state.logins, 0, 'no controller contact')
+
+    def test_controller_arrays_do_not_crash_the_helper(self):
+        """A controller answering a bare JSON array must still yield data."""
+        client = self.client()
+        client.connect()
+        client.api_root = self.base + '/proxy/network'
+        client.get = lambda path: [{'_id': 'a'}, {'_id': 'b'}]
+        self.assertEqual(client.resource_list('devices'), [{'_id': 'a'}, {'_id': 'b'}])
+
     def test_session_is_cached_across_processes(self):
         first = self.client()
         first.describe()
@@ -305,7 +323,11 @@ class RegistryCoverageTests(ControllerTestCase):
 
     def test_extended_device_and_client_commands(self):
         client = self.client()
+        # d1 is an _id; the helper must resolve it to the device MAC for
+        # cmd/devmgr.
         client.device_command('d1', 'speedtest')
+        self.assertEqual(self.server.state.last_write[2]['mac'],
+                         'aa:bb:cc:dd:ee:01')
         self.assertEqual(self.server.state.last_write[1], '/api/s/default/cmd/devmgr')
         client.device_command('d1', 'force-adopt')
         client.client_command('aa:bb:cc:dd:ee:ff', 'authorize-guest')

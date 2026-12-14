@@ -156,6 +156,39 @@ class DispatchTests(unittest.TestCase):
                                {'name': 'nope', 'arguments': {}})
         self.assertEqual(response['error']['code'], -32602)
 
+    def test_client_command_passes_guest_minutes(self):
+        app = make_app(read_only=False)
+        calls = []
+
+        class _FakeClient(object):
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def client_command(self, mac, action, minutes=None):
+                calls.append((mac, action, minutes))
+                return {'ok': True, 'data': {}}
+
+        with unittest.mock.patch.object(unifi_mcp.unifi_api, 'read_json_file',
+                                        lambda path: {'url': 'https://c',
+                                                      'api_key': 'k'}):
+            with unittest.mock.patch.object(unifi_mcp.unifi_api, 'UnifiClient',
+                                            _FakeClient):
+                session = app.session_create()
+                for arguments in (
+                    {'identifier': 'aa:bb:cc:dd:ee:ff',
+                     'action': 'authorize-guest', 'minutes': 30},
+                    {'identifier': 'aa:bb:cc:dd:ee:ff',
+                     'action': 'authorize-guest'},
+                ):
+                    response = app.handle_message(session, {
+                        'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                        'params': {'name': 'unifi_client_command',
+                                   'arguments': arguments},
+                    })
+                    self.assertFalse(response['result'].get('isError'))
+        self.assertEqual(calls[0], ('aa:bb:cc:dd:ee:ff', 'authorize-guest', 30))
+        self.assertIsNone(calls[1][2], 'omitted minutes must stay None (helper defaults 480)')
+
     def test_missing_required_argument_is_invalid_params(self):
         response, _ = self.rpc('tools/call',
                                {'name': 'unifi_list', 'arguments': {}})

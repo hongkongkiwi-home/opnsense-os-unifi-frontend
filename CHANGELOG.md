@@ -1,5 +1,76 @@
 # Changelog
 
+## 1.0.2 - 2026-12-14
+
+Integration and hardening round after a full platform-conventions review,
+followed by closing the items previously noted as deliberately unchanged:
+
+- **Guest authorization minutes in the GUI:** the clients tab has an
+  *Authorize guest* button that prompts for the number of minutes (default
+  480, range 1–525600). The `[client]` configd action gained a third
+  placeholder and the controller validates and passes the value; the MCP
+  tool already took `minutes`.
+- **HSTS no longer passes through:** the proxy strips
+  `Strict-Transport-Security` from controller responses, so the controller
+  cannot pin HTTPS onto the firewall hostname for every port and service.
+- **WebSocket tunnels have an idle timeout:** a tunnel that sees no traffic
+  for 30 minutes is torn down (both directions carry their own timeout);
+  half-open tunnels no longer hold sockets until the daemon restarts.
+- **API-key error names what works:** asking for a classic-only resource
+  with only an API key configured now lists the resources the integration
+  API actually covers (sites, devices, clients) instead of a vague hint.
+- **WebGUI certificate export verified against upstream:** the plugin reads
+  `system.webgui.ssl-certref` and matches it against `<cert>` entries —
+  confirmed identical to OPNsense's own `src/www/system_advanced_admin.php`.
+- **`scripts/live-check.sh`:** run it as root on a live OPNsense box to
+  verify every read-only configd action, the rendered config.json, the cert
+  export and the proxy TLS handshake in one command (the offline suites
+  cannot cover those). Both the .pkg and the one-line installer ship it to
+  `/usr/local/share/os-unifi-frontend/live-check.sh`.
+- **Package ABI no longer guessed:** `build-pkg.sh` picks the FreeBSD base
+  automatically when run on FreeBSD and defaults to `FreeBSD:14:amd64`
+  (matching what `build-freebsd.sh` links against) elsewhere; override with
+  `ABI=` for a different base.
+- **CI:** GitHub Actions runs the offline suites, the template renders
+  (jinja2 venv), the Rust unit tests and the FreeBSD cross-compile on every
+  push and PR; the cross-built proxy binary is uploaded as an artifact.
+
+Integration and hardening round after a full platform-conventions review:
+
+- **Menu:** `Menu.xml` moved to the attribute form the menu parser actually
+  reads (`MenuItem::addXmlNode` copies XML attributes only). The child-element
+  style produced a node without a URL, so Services -> UniFi Frontend never
+  navigated.
+- **Services page / dashboard Services widget:** the plugin now ships
+  `plugins.inc.d/unifi_frontend.inc`, registering both daemons with configd
+  start/stop/restart hooks and pidfiles, so they show up under Services with
+  real state and can be controlled from there and from the core Services
+  widget.
+- **Enable toggle wired:** `general.enabled` now renders into config.json and
+  `unifi_api.py` refuses every controller request when it is off (the MCP
+  server inherits the gate). Previously the toggle did nothing.
+- **Log rotation:** a newsyslog template installs
+  `/etc/newsyslog.conf.d/unifi-frontend` for both daemon logs; the Rust proxy
+  reopens its log on SIGHUP (new `reopen_logfile`, unit-tested) and the MCP
+  server gained a SIGHUP log-reopen handler.
+- Proxy daemon: `serve` now honours `enabled: false` like `start`; response
+  stripping also drops `Cross-Origin-Embedder-Policy`,
+  `Cross-Origin-Embedder-Policy-Report-Only` and `Cross-Origin-Resource-Policy`
+  (COEP/CORP blank the framed console just like X-Frame-Options); the upstream
+  TLS handshake is bounded (10 s) instead of hanging the client connection;
+  the report-pipe write end is closed after a successful start.
+- API helper: rejects bare `NaN`/`Infinity` from the controller (PHP-safe
+  JSON), tolerates controllers answering a bare JSON array, and the `enabled`
+  gate described above.
+- MCP server: flag-before-subcommand parsing fixed (`--config X serve` used to
+  silently fall back to defaults), `start` refuses an empty bearer token,
+  legacy SSE keep-alives refresh the session TTL so idle streams survive.
+- Packaging: `install.sh` now actually copies `src/usr/local` (rc.d scripts
+  and the service registration were never installed by the 1-line installer);
+  `uninstall.sh` removes the service registration and newsyslog file; the
+  plugin config template tests cover the enabled toggle; packaging tests
+  cover the newsyslog rule and the service registration.
+
 ## 1.0.1 - 2026-12-14
 
 Bug-fix round after a full review pass:

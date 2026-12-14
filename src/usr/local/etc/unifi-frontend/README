@@ -1,0 +1,13 @@
+This directory is managed by the os-unifi-frontend plugin.
+
+config.json, proxy.json and mcp.json are generated from config.xml by the
+OPNsense template engine:
+
+    configctl template reload OPNsense/UnifiFrontend
+
+tls.crt and tls.key are exported from the certificate store when the console
+proxy starts and the "reuse the WebGUI certificate" option is on.
+
+config.json (controller credentials) and mcp.json (bearer token) are
+tightened to mode 0600 by the daemons on every run. Do not edit these files
+by hand: the next settings save overwrites them.

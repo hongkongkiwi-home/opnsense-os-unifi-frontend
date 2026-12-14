@@ -5,7 +5,7 @@
 set -eu
 REPO_URL="${UNIFI_PLUGIN_REPO_URL:-https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend}"
 BRANCH="${UNIFI_PLUGIN_BRANCH:-main}"
-TMPDIR="$(mktemp -d /tmp/unifi-plugin-install.XXXXXX)"
+TMPDIR="$(mktemp -d /tmp/unifi-frontend-plugin-install.XXXXXX)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
 echo "==> Downloading opnsense-os-unifi-frontend..."
@@ -17,7 +17,13 @@ SRC_DIR="$(find "$TMPDIR" -maxdepth 1 -type d -name 'opnsense-os-unifi-frontend-
 
 echo "==> Copying plugin files to /usr/local/..."
 cp -R "$SRC_DIR/src/opnsense" /usr/local/
+cp -R "$SRC_DIR/src/usr/local/etc" /usr/local/etc/
 mkdir -p /usr/local/etc/unifi-frontend
+if [ -f "$SRC_DIR/scripts/live-check.sh" ]; then
+    mkdir -p /usr/local/share/os-unifi-frontend
+    install -m 0755 "$SRC_DIR/scripts/live-check.sh" \
+        /usr/local/share/os-unifi-frontend/live-check.sh
+fi
 if [ -f "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" ]; then
     install -m 0755 "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" \
         /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy

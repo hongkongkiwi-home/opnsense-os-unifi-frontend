@@ -104,6 +104,8 @@
             </read_only>
             <token type="TextField">
                 <Required>N</Required>
+                <mask>/^[!-~]{0,128}$/</mask>
+                <ValidationMessage>Use printable characters, no spaces, up to 128</ValidationMessage>
             </token>
             <allow_cidrs type="TextField">
                 <Required>N</Required>

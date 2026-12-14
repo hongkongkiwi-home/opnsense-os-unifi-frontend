@@ -18,12 +18,17 @@ impl Upstream {
         if scheme != "http" && scheme != "https" {
             return Err("upstream must be an absolute http(s) URL".to_string());
         }
+        if rest.contains('?') || rest.contains('#') {
+            // A query or fragment would be prepended to every proxied
+            // target, corrupting each request.
+            return Err("upstream URL must not contain a query or fragment".to_string());
+        }
         let (authority, path) = match rest.find('/') {
             Some(index) => (&rest[..index], rest[index..].trim_end_matches('/').to_string()),
             None => (rest, String::new()),
         };
-        if authority.is_empty() {
-            return Err("upstream must be an absolute http(s) URL".to_string());
+        if authority.is_empty() || authority.contains('@') {
+            return Err("upstream must be a bare http(s) host[:port]".to_string());
         }
         let (host, port) = split_authority(authority, scheme)?;
         let origin = format!("{}://{}", scheme, authority);

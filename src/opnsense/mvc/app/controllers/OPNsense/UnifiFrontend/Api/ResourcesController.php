@@ -38,8 +38,8 @@ use OPNsense\UnifiFrontend\Client;
  */
 class ResourcesController extends ApiControllerBase
 {
-    protected static $deviceCommands = ['restart', 'locate', 'upgrade', 'adopt',
-        'force-adopt', 'speedtest', 'speak', 'forget'];
+    protected static $deviceCommands = ['restart', 'locate-on', 'locate-off',
+        'upgrade', 'adopt', 'force-adopt', 'speedtest', 'speak', 'forget'];
     protected static $clientCommands = ['block-sta', 'unblock-sta', 'kick-sta',
         'forget-sta', 'authorize-guest'];
 
@@ -130,7 +130,13 @@ class ResourcesController extends ApiControllerBase
         if (!Client::isIdentifier($identifier) || !in_array($command, self::$clientCommands, true)) {
             return ['status' => 'failed', 'message' => 'invalid client command'];
         }
-        return (new Client())->envelope('client', [$identifier, $command]);
+        $minutes = $this->payload()['minutes'] ?? null;
+        if ($minutes !== null
+            && (filter_var($minutes, FILTER_VALIDATE_INT) === false
+                || $minutes < 1 || $minutes > 525600)) {
+            return ['status' => 'failed', 'message' => 'guest minutes must be 1 to 525600'];
+        }
+        return (new Client())->envelope('client', [$identifier, $command, (string)($minutes ?: 480)]);
     }
 
     /**

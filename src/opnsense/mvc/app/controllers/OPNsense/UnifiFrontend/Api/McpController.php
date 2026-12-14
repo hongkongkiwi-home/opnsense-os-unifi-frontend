@@ -52,8 +52,9 @@ class McpController extends ApiControllerBase
         $enabled = (string)$model->mcp->enabled === '1';
         $listen = (string)$model->mcp->listen;
         $port = (int)(string)$model->mcp->port;
-        $response = [
-            'status' => 'ok',
+        // The page and widget unwrap responses into "data"; keep the
+        // envelope shape consistent with the console status endpoint.
+        $data = [
             'enabled' => $enabled,
             'running' => $running,
             'port' => $port,
@@ -63,11 +64,11 @@ class McpController extends ApiControllerBase
             'endpoint' => $this->endpointUrl($port),
         ];
         if (!$enabled) {
-            $response['message'] = 'The MCP server is disabled in the settings.';
+            $data['message'] = 'The MCP server is disabled in the settings.';
         } elseif (!$running) {
-            $response['message'] = 'The MCP server is not running.';
+            $data['message'] = 'The MCP server is not running.';
         }
-        return $response;
+        return ['status' => 'ok', 'data' => $data];
     }
 
     public function startAction()
@@ -132,7 +133,11 @@ class McpController extends ApiControllerBase
             return ['status' => 'failed', 'message' => $problem];
         }
         // The helper envelope is flat: running sits at the top level.
-        if (!empty($wasRunning['running'])) {
+        // A restart is only possible while the feature is enabled; start
+        // refuses disabled configs, so don't kill a daemon we can't bring
+        // back.
+        if (!empty($wasRunning['running'])
+            && (string)$model->mcp->enabled === '1') {
             (new Client())->call('mcp_restart');
         }
         return $this->statusAction();
