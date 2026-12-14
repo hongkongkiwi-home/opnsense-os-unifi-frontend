@@ -29,7 +29,9 @@ fi
 chmod 0755 "$STAGED" 2>/dev/null || true
 
 echo "==> Syncing plugin files to $HOST:/usr/local/ ..."
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel -C "$REPO_ROOT/src" -cf - opnsense usr | \
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
+    -C "$REPO_ROOT/src" -cf - opnsense \
+    -C usr/local etc | \
     ssh $SSH_OPTS "$HOST" "tar --no-same-owner --no-same-permissions -C /usr/local -xf -"
 echo "==> Setting permissions and reloading..."
 ssh $SSH_OPTS "$HOST" /bin/sh <<'EOF'

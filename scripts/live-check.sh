@@ -72,7 +72,7 @@ echo "== WebGUI certificate export =="
 # config.xml is parsed with the OPNsense config API, exactly the way the
 # plugin's ConsoleController reads it.
 certcheck=$(/usr/local/bin/php -r '
-require_once "/etc/inc/config.inc";
+require_once "/usr/local/etc/inc/config.inc";
 $refid = (string)config_get_path("system/webgui/ssl-certref");
 if ($refid === "") { echo "no WebGUI certificate selected\n"; exit; }
 foreach (config_get_path("cert", []) ?: [] as $cert) {
