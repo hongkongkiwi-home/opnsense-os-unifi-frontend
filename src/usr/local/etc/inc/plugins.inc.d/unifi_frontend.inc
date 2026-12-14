@@ -69,3 +69,23 @@ function unifi_frontend_services()
 
     return $services;
 }
+
+/**
+ * HA settings sync (System, Settings, Configuration,HA): the whole model
+ * section follows the CARP peer, like ddclient's section, and the receiving
+ * node restarts both daemons so the synced settings take effect. The
+ * service names match the entries in unifi_frontend_services().
+ */
+function unifi_frontend_xmlrpc_sync()
+{
+    $result = [];
+
+    $result[] = array(
+        'description' => gettext('UniFi Frontend'),
+        'section' => 'OPNsense.UnifiFrontend',
+        'services' => array('unifi_frontend_proxy', 'unifi_frontend_mcp'),
+        'id' => 'unifi_frontend',
+    );
+
+    return $result;
+}

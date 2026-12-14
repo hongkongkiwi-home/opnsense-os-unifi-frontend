@@ -37,10 +37,10 @@ Three replaceable pieces, all driven by one resource registry:
 
 | Area | Objects |
 | --- | --- |
-| Inventory (read) | devices, clients, sites, events, alerts, administrators, neighbouring APs, guest authorizations, daily site/AP/gateway stats, recent sessions, system settings, site health |
-| Editing (CRUD) | WLANs (incl. schedules), networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, WLAN groups, static routes, dynamic DNS, AP groups (v2), site settings |
-| Device actions | restart, LED on/off, locate on/off, upgrade, adopt, force-adopt, speedtest, speak, forget, force-provision |
-| Client actions | block, unblock, kick, forget, authorize guest (with minutes), unauthorize guest |
+| Inventory (read) | devices, clients, sites, events, alerts, administrators, neighbouring APs, guest authorizations + vouchers, client history, DPI stats, daily site/AP/gateway stats, recent sessions, system settings, site health |
+| Editing (CRUD) | WLANs (incl. schedules), networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, WLAN groups, static routes, dynamic DNS, AP groups and traffic rules/routes (v2), hotspot packages/operators/accounts, SNMP/NTP/remote-syslog/management settings, site settings |
+| Device actions | restart, LED on/off, locate on/off, upgrade, adopt, force-adopt, speedtest, forget, force-provision, PoE power-cycle (per port), port overrides (whole-array editor) |
+| Client actions | block, unblock, kick, forget, authorize guest (with minutes), unauthorize guest; voucher create/revoke/extend; site create/rename/delete; alert archive/archive-all |
 
 Adding an object type is **one registry entry** — no new PHP route, menu
 pattern or MCP tool is needed.
@@ -198,17 +198,21 @@ box; see `AGENTS.md` for the full invariant list.
 
 ## Roadmap
 
-Verified endpoints queued behind machinery, in rough value order: Smart
-Firewall traffic rules/routes (v2 API — needs v2 envelope verification and
-nested-object handling), per-switch port overrides (bespoke per-port
-dialog — whole-array replacement makes the generic editor dangerous),
-curated settings writes with read-modify-write (SNMP, NTP, remote syslog,
-management, connectivity), hotspot packages/operators/vouchers, client
-history (`stat/alluser` — needs POST-list payloads), site
-create/rename, alert archiving, PoE port power-cycle (needs a third
-configd argument), DPI stats. Candidates are only added once their
-endpoint and field names are verified; until then they stay reachable
-through the `raw` escape hatch.
+Shipped in 1.0.3: traffic rules/routes (v2), WLAN groups, static routes,
+dynamic DNS, guest authorizations + vouchers, hotspot
+packages/operators/accounts, client history, DPI stats, curated settings
+writes (SNMP/NTP/remote syslog/management) with read-modify-write, site
+create/rename/delete, alert archiving, PoE port power-cycle, and a
+port-override editor. Still open, in rough order:
+
+- **Live verification** of the v2 response envelopes (traffic rules,
+  AP groups) and of the SNMP/NTP/mgmt settings field names — rsyslogd
+  fields are verified; the others are best-effort but merge-protected.
+- **Per-port override form** instead of the whole-array JSON editor.
+- Remaining settings sections (connectivity, usg, netflow, mdns, doh) and
+  client sessions filtered per MAC, after field verification.
+- Device move (`move-device`) stays unexposed; site delete is exposed with
+  a confirmation and is inherently destructive.
 
 ## Naming
 

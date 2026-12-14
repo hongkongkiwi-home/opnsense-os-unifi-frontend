@@ -295,7 +295,7 @@ class RegistryCoverageTests(ControllerTestCase):
         self.assertEqual(client.resource_list('rogue_aps')[0]['ssid'], 'nextdoor')
         self.assertEqual(client.resource_list('sessions')[0]['bytes'], 12345)
         self.assertEqual(client.resource_list('system_settings')[0]['key'],
-                         'super_snmp')
+                         'snmp')
         with self.assertRaises(unifi_api.UnifiError):
             client.resource_add('admins', {'name': 'nope'})
 
@@ -334,6 +334,81 @@ class RegistryCoverageTests(ControllerTestCase):
         client.resource_set('ap_groups', 'ag1', {'name': 'renamed'})
         client.resource_delete('ap_groups', 'ag1')
         self.assertEqual(self.server.state.last_write[0], 'DELETE')
+
+    def test_traffic_rules_crud_on_v2(self):
+        client = self.client()
+        rules = client.resource_list('traffic_rules')
+        self.assertEqual(rules[0]['name'], 'block-yt')
+        self.assertEqual(rules[0]['domains'], ['youtube.com'])
+        client.resource_add('traffic_rules', {'name': 'x', 'action': 'block'})
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(
+            path, '/proxy/network/v2/api/site/default/trafficrules')
+        client.resource_delete('traffic_rules', 'tr1')
+        self.assertEqual(self.server.state.last_write[0], 'DELETE')
+
+    def test_traffic_routes_list(self):
+        client = self.client()
+        self.assertEqual(client.resource_list('traffic_routes')[0]['name'],
+                         'vpn-route')
+
+    def test_hotspot_collections(self):
+        client = self.client()
+        self.assertEqual(
+            client.resource_list('hotspot_packages')[0]['name'], 'day-pass')
+        self.assertEqual(
+            client.resource_list('hotspot_operators')[0]['name'], 'reception')
+        self.assertEqual(
+            client.resource_list('hotspot_accounts')[0]['name'], 'guest1')
+        with self.assertRaises(unifi_api.UnifiError):
+            client.resource_add('vouchers', {})
+
+    def test_client_history_dpi_vouchers(self):
+        client = self.client()
+        self.assertEqual(client.resource_list('client_history')[0]['hostname'],
+                         'laptop')
+        self.assertEqual(client.resource_list('dpi_stats')[0]['cat'],
+                         'Streaming')
+        self.assertEqual(client.resource_list('vouchers')[0]['code'],
+                         '12345678')
+
+    def test_settings_writes_are_read_modify_write(self):
+        client = self.client()
+        snmp = client.resource_list('snmp_settings')
+        self.assertEqual(len(snmp), 1)
+        client.resource_set('snmp_settings', 'set-snmp',
+                            {'snmp_enabled': True, 'location': 'rack'})
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(path, '/api/s/default/set/setting/snmp')
+        self.assertTrue(body['snmp_enabled'])
+        # the merge must preserve fields the plugin does not model
+        self.assertEqual(body.get('contact'), '')
+        # an unrelated section is untouched by the write itself
+        other = client.resource_list('mgmt_settings')
+        self.assertEqual(other[0]['ssh_port'], 22)
+
+    def test_manager_commands_are_whitelisted(self):
+        client = self.client()
+        client.manager_command('evtmgr', 'archive-all-alarms')
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(path, '/api/s/default/cmd/evtmgr')
+        self.assertEqual(body['cmd'], 'archive-all-alarms')
+        client.manager_command('hotspot', 'create-voucher',
+                               {'count': 1, 'minutes': 60})
+        self.assertEqual(self.server.state.last_write[2]['minutes'], 60)
+        with self.assertRaises(unifi_api.UnifiError):
+            client.manager_command('notamanager', 'x')
+
+    def test_port_overrides_validate_and_put(self):
+        client = self.client()
+        client.set_port_overrides('d1', [{'port_idx': 1, 'poe_mode': 'off'}])
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(method, 'PUT')
+        self.assertEqual(body['port_overrides'][0]['port_idx'], 1)
+        with self.assertRaises(unifi_api.UnifiError):
+            client.set_port_overrides('d1', [{'poe_mode': 'off'}])
+        with self.assertRaises(unifi_api.UnifiError):
+            client.set_port_overrides('d1', {'port_idx': 1})
 
     def test_unauthorize_guest_command(self):
         client = self.client()

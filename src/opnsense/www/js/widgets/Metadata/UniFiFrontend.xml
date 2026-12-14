@@ -10,16 +10,21 @@
         </endpoints>
         <translations>
             <title>UniFi Frontend</title>
-            <controller>Controller</controller>
-            <auth>Authentication</auth>
+            <loading>Loading...</loading>
+            <not_configured>Controller not configured</not_configured>
+            <unreachable>Unreachable</unreachable>
+            <auth_api_key>API key</auth_api_key>
+            <auth_local>Local account</auth_local>
             <devices>Adopted devices</devices>
             <clients>Clients</clients>
             <aps>Access points</aps>
             <switches>Switches</switches>
             <proxy>Console proxy</proxy>
+            <proxy_stopped>Console proxy stopped</proxy_stopped>
+            <proxy_off>Console proxy off</proxy_off>
             <mcp>MCP server</mcp>
-            <running>Running</running>
-            <stopped>Stopped</stopped>
+            <mcp_stopped>MCP server stopped</mcp_stopped>
+            <mcp_off>MCP server off</mcp_off>
         </translations>
     </unififrontend>
 </metadata>

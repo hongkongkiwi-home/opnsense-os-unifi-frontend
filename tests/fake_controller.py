@@ -62,6 +62,35 @@ class ControllerState(object):
         self.guests = [{'name': 'phone', 'mac': 'aa:bb:cc:dd:ee:02',
                         'start': 1700000000, 'end': 1700086400,
                         'authorized_by': 'admin'}]
+        self.rest_stores['hotspotpackage'] = [
+            {'_id': 'hp1', 'name': 'day-pass', 'hours': 24, 'amount': 5,
+             'currency': 'USD'}]
+        self.rest_stores['hotspotop'] = [
+            {'_id': 'ho1', 'name': 'reception', 'x_password': 'op-secret'}]
+        self.rest_stores['account'] = [
+            {'_id': 'ac1', 'name': 'guest1', 'x_password': 'pw'}]
+        self.vouchers = [{'_id': 'v1', 'code': '12345678', 'duration': 480,
+                          'quota': 1, 'used': 0, 'note': ''}]
+        self.alluser = [{'hostname': 'laptop', 'name': 'laptop',
+                         'mac': 'aa:bb:cc:dd:ee:03', 'last_seen': 1700000000,
+                         'rx_bytes': 100, 'tx_bytes': 200}]
+        self.dpi = [{'cat': 'Streaming', 'apps': ['netflix', 'youtube']}]
+        self.settings_sections = [
+            {'_id': 'set-snmp', 'key': 'snmp', 'snmp_enabled': False,
+             'community': 'public', 'location': '', 'contact': ''},
+            {'_id': 'set-ntp', 'key': 'ntp', 'ntp_enabled': False,
+             'ntp_servers': []},
+            {'_id': 'set-rsyslogd', 'key': 'rsyslogd', 'enabled': False,
+             'ip': '', 'contents': []},
+            {'_id': 'set-mgmt', 'key': 'mgmt', 'ssh_enabled': True,
+             'ssh_port': 22},
+            {'_id': 'set-other', 'key': 'other', 'must_survive': True},
+        ]
+        self.traffic_rules = [{'_id': 'tr1', 'name': 'block-yt',
+                               'enabled': True, 'action': 'block',
+                               'domains': ['youtube.com']}]
+        self.traffic_routes = [{'_id': 'trt1', 'name': 'vpn-route',
+                                'enabled': True}]
         self.ap_groups = [{'_id': 'ag1', 'name': 'upstairs',
                            'device_macs': ['aa:bb:cc:dd:ee:01']}]
         self.ap_stats = [{'xtime': 1700000000, 'rx_bytes': 10, 'tx_bytes': 20}]
@@ -210,6 +239,49 @@ class Handler(BaseHTTPRequestHandler):
                  'bytes': 12345}]})
         # v2 AP groups: the v2 root mirrors the classic root and serves
         # the same {data: [...]} envelope.
+        if path == '/proxy/network/v2/api/site/default/trafficrules':
+            if method == 'GET':
+                return self._send(200, state.traffic_rules)
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            created = dict(body or {}, _id='tr2')
+            state.traffic_rules.append(created)
+            return self._send(200, [created])
+        if path.startswith('/proxy/network/v2/api/site/default/trafficrules/'):
+            identifier = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            if method == 'DELETE':
+                state.traffic_rules = [r for r in state.traffic_rules
+                                       if r.get('_id') != identifier]
+                return self._send(200, [])
+            updated = dict(body or {}, _id=identifier)
+            return self._send(200, [updated])
+        if path == '/proxy/network/v2/api/site/default/trafficroutes':
+            if method == 'GET':
+                return self._send(200, state.traffic_routes)
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            return self._send(200, [dict(body or {}, _id='trt2')])
+        if path == '/api/s/default/stat/voucher':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.vouchers})
+        if path == '/api/s/default/stat/alluser':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.alluser})
+        if path == '/api/s/default/stat/dpi':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.dpi})
+        if path == '/api/s/default/rest/device':
+            return self._send(404, {'meta': {'rc': 'error', 'msg': 'not found'}})
+        if path.startswith('/api/s/default/rest/device/'):
+            identifier = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            device = dict(state.devices[0], _id=identifier,
+                          port_overrides=(body or {}).get('port_overrides', []))
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [device]})
+        if path.startswith('/api/s/default/set/setting/'):
+            key = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            for section in state.settings_sections:
+                if section.get('key') == key:
+                    section.update(body or {})
+                    return self._send(200, {'meta': {'rc': 'ok'}, 'data': [section]})
+            return self._send(404, {'meta': {'rc': 'error', 'msg': 'no section'}})
         if path == '/proxy/network/v2/api/site/default/apgroups':
             if method == 'GET':
                 return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.ap_groups})
@@ -227,8 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             updated = dict(body or {}, _id=identifier)
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': [updated]})
         if path == '/api/s/default/get/setting':
-            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
-                {'key': 'super_snmp', '_id': 's1'}, {'key': 'super_mgmt', '_id': 's2'}]})
+            return self._send(200, {'meta': {'rc': 'ok'},
+                                    'data': state.settings_sections})
         if path == '/api/s/default/stat/report/daily.site':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.daily_stats,
                                     'query': self._query()})
@@ -237,7 +309,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/s/default/set/site':
             state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': [body]})
-        if path in ('/api/s/default/cmd/stamgr', '/api/s/default/cmd/devmgr'):
+        if path.startswith('/api/s/default/cmd/') and len(path.split('/')) == 6:
             state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
         if path.startswith('/api/s/default/rest/device/'):

@@ -323,6 +323,106 @@ RESOURCES = {
                     _col('device_macs', 'Devices', 'list')],
         'fields': ['name', 'device_macs'],
     },
+    'traffic_rules': {
+        'label': 'Traffic rules',
+        'path': 'v2/site/{site}/trafficrules',
+        'v2': True,
+        'columns': [_col('name', 'Name'), _col('enabled', 'Enabled', 'bool'),
+                    _col('action', 'Action'), _col('description', 'Description')],
+        'fields': ['name', 'enabled', 'action', 'description',
+                   'matching_target', 'network_ids', 'domains',
+                   'ip_addresses', 'ip_ranges', 'regions',
+                   'bandwidth_limit', 'schedule'],
+    },
+    'traffic_routes': {
+        'label': 'Traffic routes',
+        'path': 'v2/site/{site}/trafficroutes',
+        'v2': True,
+        'columns': [_col('name', 'Name'), _col('enabled', 'Enabled', 'bool'),
+                    _col('description', 'Description')],
+        'fields': ['name', 'enabled', 'description', 'matching_target',
+                   'target_devices', 'network_id', 'domains',
+                   'kill_switch_enabled'],
+    },
+    'hotspot_packages': {
+        'label': 'Hotspot packages',
+        'path': 's/{site}/rest/hotspotpackage',
+        'columns': [_col('name', 'Name'), _col('hours', 'Hours', 'number'),
+                    _col('amount', 'Price', 'number'), _col('currency', 'Currency')],
+        'fields': ['name', 'hours', 'index', 'amount', 'charged_as',
+                   'currency', 'limit_down', 'limit_up', 'limit_quota'],
+    },
+    'hotspot_operators': {
+        'label': 'Hotspot operators',
+        'path': 's/{site}/rest/hotspotop',
+        'columns': [_col('name', 'Name'), _col('note', 'Note')],
+        'fields': ['name', 'x_password', 'note'],
+    },
+    'hotspot_accounts': {
+        'label': 'Hotspot accounts',
+        'path': 's/{site}/rest/account',
+        'columns': [_col('name', 'Name'), _col('note', 'Note')],
+        'fields': ['name', 'x_password', 'note'],
+    },
+    'vouchers': {
+        'label': 'Guest vouchers',
+        'path': 's/{site}/stat/voucher',
+        'readonly': True,
+        'columns': [_col('code', 'Code'), _col('duration', 'Minutes', 'number'),
+                    _col('quota', 'Quota', 'number'), _col('used', 'Used', 'number'),
+                    _col('note', 'Note')],
+    },
+    'client_history': {
+        'label': 'Client history',
+        'path': 's/{site}/stat/alluser',
+        'list_method': 'POST',
+        'list_payload': {'within': 8760},
+        'readonly': True,
+        'columns': [_col('hostname', 'Hostname'), _col('name', 'Name'),
+                    _col('mac', 'MAC'), _col('last_seen', 'Last seen', 'epoch'),
+                    _col('rx_bytes', 'Rx', 'number'), _col('tx_bytes', 'Tx', 'number')],
+    },
+    'dpi_stats': {
+        'label': 'DPI stats',
+        'path': 's/{site}/stat/dpi',
+        'readonly': True,
+        'columns': [_col('cat', 'Category'), _col('apps', 'Apps', 'list')],
+    },
+    'snmp_settings': {
+        'label': 'SNMP settings',
+        'path': 's/{site}/get/setting',
+        'settings_key': 'snmp',
+        'set_path': 's/{site}/set/setting/snmp',
+        'columns': [_col('key', 'Section'), _col('snmp_enabled', 'Enabled', 'bool')],
+        'fields': ['snmp_enabled', 'community', 'location', 'contact'],
+    },
+    'ntp_settings': {
+        'label': 'NTP settings',
+        'path': 's/{site}/get/setting',
+        'settings_key': 'ntp',
+        'set_path': 's/{site}/set/setting/ntp',
+        'columns': [_col('key', 'Section'), _col('ntp_enabled', 'Enabled', 'bool')],
+        'fields': ['ntp_enabled', 'ntp_servers'],
+    },
+    'syslog_settings': {
+        'label': 'Remote syslog settings',
+        'path': 's/{site}/get/setting',
+        'settings_key': 'rsyslogd',
+        'set_path': 's/{site}/set/setting/rsyslogd',
+        'columns': [_col('key', 'Section'), _col('enabled', 'Enabled', 'bool'),
+                    _col('ip', 'Server')],
+        'fields': ['enabled', 'ip', 'contents', 'log_all_contents',
+                   'netconsole_enabled', 'netconsole_host', 'netconsole_port',
+                   'debug'],
+    },
+    'mgmt_settings': {
+        'label': 'Device management settings',
+        'path': 's/{site}/get/setting',
+        'settings_key': 'mgmt',
+        'set_path': 's/{site}/set/setting/mgmt',
+        'columns': [_col('key', 'Section'), _col('ssh_enabled', 'SSH', 'bool')],
+        'fields': ['ssh_enabled', 'ssh_port'],
+    },
     'events': {
         'label': 'Events',
         'path': 's/{site}/stat/event',
@@ -861,8 +961,15 @@ class UnifiClient(object):
             data = {'data': data}
         entries = data.get('data')
         if isinstance(entries, list):
-            return entries
-        return [entries] if isinstance(entries, dict) else []
+            entries = entries
+        elif isinstance(entries, dict):
+            entries = [entries]
+        else:
+            entries = []
+        if resource.get('settings_key'):
+            entries = [entry for entry in entries
+                       if entry.get('key') == resource['settings_key']]
+        return entries
 
     def resource_get(self, name, identifier):
         resource = self.resource(name)
@@ -900,6 +1007,15 @@ class UnifiClient(object):
             raise UnifiError('%s is read-only' % name)
         if not isinstance(payload, dict):
             raise UnifiError('payload must be a JSON object')
+        if resource.get('settings_key'):
+            # Settings sections: fetch the section, merge the edited fields
+            # over it, PUT the whole object. A partial save must never wipe
+            # fields the plugin does not model.
+            section = self._settings_section(resource['settings_key'])
+            body = dict(section or {})
+            body.update(payload)
+            body['_id'] = (section or {}).get('_id', identifier)
+            return self.call('PUT', resource['set_path'], body)
         path = resource.get('set_path') or (self._resource_path(name) + '/{identifier}')
         if '{identifier}' in path:
             path = path.replace('{identifier}', urllib.parse.quote(identifier, safe=''))
@@ -907,6 +1023,14 @@ class UnifiClient(object):
         # Both the singleton setter and the REST setter key on _id.
         body['_id'] = identifier
         return self.call('PUT', path, body)
+
+    def _settings_section(self, key):
+        data = self.get('s/{site}/get/setting')
+        sections = data.get('data') if isinstance(data, dict) else data
+        for section in sections or []:
+            if section.get('key') == key:
+                return section
+        raise UnifiError('no settings section %r on the controller' % key)
 
     def resource_delete(self, name, identifier):
         resource = self.resource(name)
@@ -952,6 +1076,40 @@ class UnifiClient(object):
                     break
                 return device['_id']
         raise UnifiError('no device found for identifier %r' % device_id)
+
+    MANAGERS = ('stamgr', 'devmgr', 'evtmgr', 'hotspot', 'sitemgr', 'backup')
+
+    def manager_command(self, manager, cmd, payload=None):
+        """POST cmd/<manager> with {cmd, **payload}. Unlocks alert
+        archiving, voucher create/revoke/extend, site add/rename and PoE
+        power-cycle without bespoke configd plumbing per command."""
+        if manager not in self.MANAGERS:
+            raise UnifiError('unknown command manager %r' % manager)
+        self._require_classic('manager commands')
+        body = dict(payload or {})
+        body['cmd'] = cmd
+        return self.call('POST', 's/{site}/cmd/%s' % manager, body)
+
+    def set_port_overrides(self, device_id, overrides):
+        """Replace the device's port_overrides array. Whole-array
+        replacement is the controller's own semantics; the caller must send
+        every port it wants kept. Validated minimally here (port_idx)."""
+        self._require_classic('port overrides')
+        if not isinstance(overrides, list):
+            raise UnifiError('port overrides must be a JSON array')
+        for entry in overrides:
+            if not isinstance(entry, dict) or 'port_idx' not in entry:
+                raise UnifiError('every port override needs a port_idx')
+        doc_id = None
+        for device in self.resource_list('devices'):
+            if device.get('_id') == device_id or device.get('mac') == device_id:
+                doc_id = device.get('_id')
+                break
+        if not doc_id:
+            raise UnifiError('no device found for identifier %r' % device_id)
+        return self.call('PUT', 's/{site}/rest/device/'
+                         + urllib.parse.quote(str(doc_id), safe=''),
+                         {'port_overrides': overrides})
 
     def _device_mac(self, device_id):
         """cmd/devmgr keys on the device MAC. Row identifiers from the UI
@@ -1057,6 +1215,16 @@ def build_parser():
     device.add_argument('identifier')
     device.add_argument('action')
 
+    command = sub.add_parser('command', help='run a whitelisted cmd/<manager> command')
+    command.add_argument('manager')
+    command.add_argument('cmd')
+
+    portoverride = sub.add_parser('portoverride',
+                                  help='replace a device port_overrides array')
+    portoverride.add_argument('identifier')
+    portoverride.add_argument('--payload')
+    portoverride.add_argument('--payload-file')
+
     client = sub.add_parser('client', help='run a client command')
     client.add_argument('identifier')
     client.add_argument('action')
@@ -1093,6 +1261,10 @@ def dispatch(client, args):
         return client.resource_delete(args.resource, args.identifier)
     if args.command == 'device':
         return client.device_command(args.identifier, args.action)
+    if args.command == 'command':
+        return client.manager_command(args.manager, args.cmd, _payload(args))
+    if args.command == 'portoverride':
+        return client.set_port_overrides(args.identifier, _payload(args))
     if args.command == 'client':
         return client.client_command(args.identifier, args.action,
                                      getattr(args, 'minutes', None))

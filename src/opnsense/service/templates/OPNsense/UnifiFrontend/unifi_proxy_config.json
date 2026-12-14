@@ -14,6 +14,6 @@
     "verify_upstream": {% if (c.get('verify_upstream', '0') or '0') == '1' %}true{% else %}false{% endif %},
     "cert": {{ ('/usr/local/etc/unifi-frontend/tls.crt' if managed_tls else (c.get('cert', '') or ''))|tojson }},
     "key": {{ ('/usr/local/etc/unifi-frontend/tls.key' if managed_tls else (c.get('key', '') or ''))|tojson }},
-    "allow_plain": false,
+    "allow_plain": {% if (c.get('allow_plain', '0') or '0') == '1' %}true{% else %}false{% endif %},
     "allow_cidrs": [{% for cidr in ((c.get('allow_cidrs', '') or '').split(',')) if cidr.strip() %}{{ cidr.strip()|tojson }}{% if not loop.last %}, {% endif %}{% endfor %}]
 }

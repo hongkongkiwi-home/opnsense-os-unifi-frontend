@@ -140,6 +140,48 @@ class ResourcesController extends ApiControllerBase
         return (new Client())->envelope('client', [$identifier, $command, (string)($minutes ?: 480)]);
     }
 
+    /** Whitelisted cmd managers, mirroring unifi_api.MANAGERS. */
+    protected static $managers = ['stamgr', 'devmgr', 'evtmgr', 'hotspot',
+        'sitemgr', 'backup'];
+
+    /**
+     * Run a whitelisted cmd/<manager> command with a JSON payload. Powers
+     * alert archiving, voucher create/revoke/extend, site add/rename and
+     * PoE power-cycle without bespoke plumbing per command.
+     */
+    public function commandAction($manager = null, $command = null)
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed', 'message' => 'POST required'];
+        }
+        if (!Client::isIdentifier($manager)
+            || !in_array($manager, self::$managers, true)
+            || !is_string($command)
+            || preg_match('/^[a-z][a-z-]{1,63}$/', $command) !== 1) {
+            return ['status' => 'failed', 'message' => 'invalid manager or command'];
+        }
+        return $this->withPayloadFile($this->payload(), function ($file) use ($manager, $command) {
+            return (new Client())->envelope('command', [$manager, $command, $file]);
+        });
+    }
+
+    /**
+     * Replace a device's port_overrides array (whole-array replacement is
+     * the controller's own semantics; the helper validates port_idx).
+     */
+    public function portOverrideAction($device = null)
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed', 'message' => 'POST required'];
+        }
+        if (!Client::isIdentifier($device)) {
+            return ['status' => 'failed', 'message' => 'invalid device identifier'];
+        }
+        return $this->withPayloadFile($this->payload(), function ($file) use ($device) {
+            return (new Client())->envelope('portoverride', [$device, $file]);
+        });
+    }
+
     /**
      * Escape hatch for API paths the registry does not cover yet.
      */

@@ -216,6 +216,8 @@ $(document).ready(function () {
                 commands.push(['Adopt', 'adopt']);
                 commands.push(['Force adopt', 'force-adopt']);
                 commands.push(['Forget', 'forget']);
+                commands.push(['Port overrides', '@port-overrides']);
+                commands.push(['Power cycle port', '@power-cycle']);
             } else if (current === 'clients') {
                 commands.push([row.blocked ? 'Unblock' : 'Block', row.blocked ? 'unblock-sta' : 'block-sta']);
                 if (!row.blocked) {
@@ -223,6 +225,14 @@ $(document).ready(function () {
                     commands.push(['Authorize guest', 'authorize-guest']);
                 }
                 commands.push(['Forget', 'forget-sta']);
+            } else if (current === 'alerts') {
+                commands.push(['Archive', '@archive-alarm']);
+            } else if (current === 'vouchers') {
+                commands.push(['Revoke', '@delete-voucher']);
+                commands.push(['Extend', '@extend']);
+            } else if (current === 'sites') {
+                commands.push(['Rename site', '@update-site']);
+                commands.push(['Delete site', '@delete-site']);
             }
             if (commands.length) {
                 var kind = current === 'devices' ? 'device' : 'client';
@@ -234,6 +244,10 @@ $(document).ready(function () {
                 commands.forEach(function (def) {
                     menu.append($('<li>').append($('<a href="#">').text(def[0]).on('click', function (event) {
                         event.preventDefault();
+                        if (def[1].charAt(0) === '@') {
+                            managerCommandFor(current, def[1].substring(1), row, def[0]);
+                            return;
+                        }
                         rowButton(def[0], kind, identifier, def[1]);
                     })));
                 });
@@ -258,6 +272,92 @@ $(document).ready(function () {
         $('#unifi-count').text(summary);
     }
 
+    function managerCommandFor(resource, command, row, label) {
+        var payload = {};
+        if (command === 'archive-alarm') {
+            payload = { _id: row._id };
+        } else if (command === 'delete-voucher' || command === 'extend') {
+            payload = { _id: row._id };
+        } else if (command === 'update-site') {
+            var name = window.prompt('{{ lang._("New site description") }}', row.desc || '');
+            if (name === null) { return; }
+            payload = { _id: row._id, desc: name };
+        } else if (command === 'delete-site') {
+            payload = { _id: row._id };
+        } else if (command === 'power-cycle') {
+            var port = window.prompt('{{ lang._("Switch port number") }}', '');
+            if (port === null || !/^[0-9]{1,3}$/.test(port.trim())) {
+                showError(new Error('{{ lang._("Enter a port number") }}'));
+                return;
+            }
+            payload = { port_idx: Number(port.trim()), mac: row.mac || row._id };
+        } else if (command === 'port-overrides') {
+            openPortOverrides(row);
+            return;
+        }
+        var managers = {
+            'archive-alarm': 'evtmgr', 'delete-voucher': 'hotspot',
+            'extend': 'hotspot', 'update-site': 'sitemgr',
+            'delete-site': 'sitemgr', 'power-cycle': 'devmgr',
+        };
+        managerCommand(managers[command], command, payload, label);
+    }
+    function managerCommand(manager, command, payload, label) {
+        if (label && !window.confirm('{{ lang._("Run") }} "' + label + '"?')) {
+            return;
+        }
+        apiPost('/api/unifi-frontend/resources/command/' + encodeURIComponent(manager)
+                + '/' + encodeURIComponent(command), payload || {})
+            .then(function () {
+                loadCollection();
+            }).catch(showError);
+    }
+    function promptPayload(title, payload) {
+        var raw = window.prompt(title, JSON.stringify(payload));
+        if (raw === null) {
+            return null;
+        }
+        try {
+            var parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                throw new Error('expected a JSON object');
+            }
+            return parsed;
+        } catch (error) {
+            showError(new Error(title + ': ' + error.message));
+            return null;
+        }
+    }
+    function openPortOverrides(row) {
+        var identifier = row._id || row.mac;
+        apiGet('/api/unifi-frontend/resources/get/devices/'
+               + encodeURIComponent(identifier)).then(function (doc) {
+            $('#unifi-ports-body').val(
+                JSON.stringify(doc.port_overrides || [], null, 2));
+            $('#unifi-ports-save').off('click').on('click', function () {
+                var overrides;
+                try {
+                    overrides = JSON.parse($('#unifi-ports-body').val());
+                } catch (error) {
+                    showError(new Error('{{ lang._("Not valid JSON") }}: ' + error.message));
+                    return;
+                }
+                if (!Array.isArray(overrides)) {
+                    showError(new Error('{{ lang._("Port overrides must be a JSON array") }}'));
+                    return;
+                }
+                var $button = $('#unifi-ports-save').prop('disabled', true);
+                apiPost('/api/unifi-frontend/resources/portOverride/'
+                        + encodeURIComponent(identifier), overrides)
+                    .then(function () {
+                        $('#unifi-ports').modal('hide');
+                    }).catch(showError).always(function () {
+                        $button.prop('disabled', false);
+                    });
+            });
+            $('#unifi-ports').modal('show');
+        }).catch(showError);
+    }
     function rowButton(label, kind, identifier, command) {
         var destructive = command === 'upgrade' || command === 'forget'
             || command === 'forget-sta' || command === 'force-adopt'
@@ -288,13 +388,47 @@ $(document).ready(function () {
         });
     }
 
+    function wireToolbar(resource) {
+        var $new = $('#unifi-new');
+        $new.off('click.unifi-toolbar');
+        var special = null;
+        if (current === 'sites') {
+            special = function () {
+                var name = window.prompt('{{ lang._("New site description") }}', '');
+                if (name === null || name === '') { return; }
+                managerCommand('sitemgr', 'add-site', { desc: name }, 'Add site');
+            };
+            $new.text('{{ lang._("Add site") }}').removeClass('hidden');
+        } else if (current === 'alerts') {
+            special = function () {
+                if (!window.confirm('{{ lang._("Archive all alerts?") }}')) { return; }
+                managerCommand('evtmgr', 'archive-all-alarms', {}, 'Archive all');
+            };
+            $new.text('{{ lang._("Archive all") }}').removeClass('hidden');
+        } else if (current === 'vouchers') {
+            special = function () {
+                var payload = promptPayload('{{ lang._("Voucher payload (JSON)") }}',
+                    { count: 1, minutes: 480, quota: 0, note: '' });
+                if (payload === null) { return; }
+                managerCommand('hotspot', 'create-voucher', payload, 'Create voucher');
+            };
+            $new.text('{{ lang._("Create voucher") }}').removeClass('hidden');
+        }
+        if (special) {
+            $new.on('click.unifi-toolbar', special);
+        } else if (!resource.readonly && !resource.singleton) {
+            $new.text('{{ lang._("Create") }}').on('click.unifi-toolbar', function () {
+                openEditor(null);
+            });
+        }
+    }
     function loadCollection() {
         var resource = registry[current];
         if (!resource) {
             return;
         }
         $('#unifi-collection-title').text(resource.label);
-        $('#unifi-new').toggleClass('hidden', !!resource.readonly || !!resource.singleton);
+        wireToolbar(resource);
         $('#unifi-filter').removeClass('hidden').val('').trigger('input');
         apiGet('/api/unifi-frontend/resources/search/' + encodeURIComponent(current)).then(function (data) {
             rows = data || [];
@@ -488,7 +622,7 @@ $(document).ready(function () {
 
     $('#unifi-filter').on('input', renderTable);
     $('#unifi-refresh').on('click', loadCollection);
-    $('#unifi-new').on('click', function () { openEditor(null); });
+    // #unifi-new is wired per-resource by wireToolbar.
     $('#unifi-edit-save').on('click', saveEditor);
     $('#unifi-edit-delete').on('click', deleteCurrent);
     $('#unifi-console-start').on('click', function () { consoleAction('start'); });
@@ -720,6 +854,26 @@ $(document).ready(function () {
     </div>
 </div>
 
+<div class="modal fade" id="unifi-ports" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+                <h4 class="modal-title">{{ lang._("Port overrides") }}</h4>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted">{{ lang._("The whole array replaces the controller's list: keep every port you want to stay overridden. Each entry needs a port_idx.") }}</p>
+                <textarea id="unifi-ports-body" class="form-control" rows="14" style="font-family: ui-monospace, monospace;"></textarea>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-dismiss="modal">{{ lang._("Close") }}</button>
+                <button type="button" class="btn btn-primary" id="unifi-ports-save">{{ lang._("Save") }}</button>
+            </div>
+        </div>
+    </div>
+</div>
 <div class="modal fade" id="unifi-edit" tabindex="-1" role="dialog">
     <div class="modal-dialog" role="document">
         <div class="modal-content">

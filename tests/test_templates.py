@@ -20,6 +20,8 @@ PLUGIN = os.path.join(TEMPLATES, 'unifi_plugin_config.json')
 PROXY = os.path.join(TEMPLATES, 'unifi_proxy_config.json')
 MCP = os.path.join(TEMPLATES, 'unifi_frontend_mcp_config.json')
 NEWSYSLOG = os.path.join(TEMPLATES, 'newsyslog.conf')
+PROXY_RCD = os.path.join(TEMPLATES, 'unifi_proxy_rc.conf.d')
+MCP_RCD = os.path.join(TEMPLATES, 'unifi_mcp_rc.conf.d')
 
 FULL_CONFIG = {
     'OPNsense': {
@@ -196,6 +198,8 @@ class TemplateTests(unittest.TestCase):
             self.render(PLUGIN, config, strict=True)
             self.render(PROXY, config, strict=True)
             self.render(MCP, config, strict=True)
+            self.render_text(PROXY_RCD, config, strict=True)
+            self.render_text(MCP_RCD, config, strict=True)
 
     def test_newsyslog_render(self):
         """The rotation file must land with a .conf suffix and carry one
@@ -221,6 +225,36 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(parsed.scheme, 'https')
         self.assertEqual(parsed.hostname, 'unifi.example.lan')
         self.assertEqual(parsed.port, 8443)
+
+    def test_allow_plain_follows_the_model(self):
+        """console.allow_plain is a user choice, the template must not
+        hardcode it off (the daemon gates plain HTTP itself)."""
+        config = json.loads(json.dumps(FULL_CONFIG))
+        data = self.render(PROXY, config)
+        self.assertFalse(data['allow_plain'])
+        config['OPNsense']['UnifiFrontend']['console']['allow_plain'] = '1'
+        self.assertTrue(self.render(PROXY, config)['allow_plain'])
+
+    def test_rc_conf_d_renders_the_boot_state(self):
+        """Enabling a daemon in the settings must render *_enable="YES" into
+        /etc/rc.conf.d, disabling must render NO — that is what makes the
+        rc.d scripts start the daemons at boot (ddclient pattern)."""
+        self.assertIn('unifi_frontend_proxy_enable="YES"',
+                      self.render_text(PROXY_RCD, FULL_CONFIG))
+        self.assertIn('unifi_frontend_mcp_enable="YES"',
+                      self.render_text(MCP_RCD, FULL_CONFIG))
+        config = json.loads(json.dumps(FULL_CONFIG))
+        config['OPNsense']['UnifiFrontend']['console']['enabled'] = '0'
+        config['OPNsense']['UnifiFrontend']['mcp']['enabled'] = '0'
+        self.assertIn('unifi_frontend_proxy_enable="NO"',
+                      self.render_text(PROXY_RCD, config))
+        self.assertIn('unifi_frontend_mcp_enable="NO"',
+                      self.render_text(MCP_RCD, config))
+        # A fresh install (no model section yet) must default to off.
+        self.assertIn('unifi_frontend_proxy_enable="NO"',
+                      self.render_text(PROXY_RCD, {}))
+        self.assertIn('unifi_frontend_mcp_enable="NO"',
+                      self.render_text(MCP_RCD, {}))
 
 
 if __name__ == '__main__':

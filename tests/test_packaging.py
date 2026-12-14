@@ -26,7 +26,8 @@ LIBRARY = os.path.join(SRC, 'mvc', 'app', 'library', 'OPNsense', 'UnifiFrontend'
 EXPECTED_ACTIONS = {
     'describe': 0, 'registry': 0, 'health': 0,
     'list': 1, 'get': 2, 'add': 2, 'set': 3, 'delete': 2,
-    'device': 2, 'client': 3, 'raw': 2, 'raw_write': 3,
+    'device': 2, 'client': 3, 'command': 3, 'portoverride': 2,
+    'raw': 2, 'raw_write': 3,
     'proxy_start': 0, 'proxy_stop': 0, 'proxy_status': 0, 'proxy_restart': 0,
     'mcp_start': 0, 'mcp_stop': 0, 'mcp_status': 0, 'mcp_restart': 0,
 }
@@ -151,11 +152,31 @@ class TargetTests(unittest.TestCase):
         with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
             lines = [line.strip() for line in handle if line.strip()]
         self.assertTrue(lines)
-        allowed = ('/usr/local/etc/unifi-frontend/', '/etc/newsyslog.conf.d/')
+        allowed = ('/usr/local/etc/unifi-frontend/', '/etc/newsyslog.conf.d/',
+                   '/etc/rc.conf.d/')
         for line in lines:
             source, target = line.split(':')
             self.assertTrue(os.path.isfile(os.path.join(TEMPLATE_DIR, source)), source)
             self.assertTrue(target.startswith(allowed), target)
+
+    def test_settings_drive_the_boot_start(self):
+        """Enabling a daemon in the settings must persist to boot: the
+        templates render /etc/rc.conf.d/<name> and the rcvar in the rc.d
+        script must match the rendered variable (ddclient pattern)."""
+        with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
+            targets = dict(
+                line.strip().split(':', 1) for line in handle if line.strip()
+            )
+        for rc_name in ('unifi_frontend_proxy', 'unifi_frontend_mcp'):
+            template = 'unifi_%s_rc.conf.d' % ('proxy' if 'proxy' in rc_name else 'mcp')
+            self.assertEqual(targets[template], '/etc/rc.conf.d/%s' % rc_name)
+            with open(os.path.join(TEMPLATE_DIR, template)) as handle:
+                text = handle.read()
+            self.assertIn('%s_enable="YES"' % rc_name, text)
+            self.assertIn('%s_enable="NO"' % rc_name, text)
+            with open(os.path.join(ROOT, 'src', 'usr', 'local', 'etc', 'rc.d', rc_name)) as handle:
+                script = handle.read()
+            self.assertIn('rcvar="%s_enable"' % rc_name, script)
 
     def test_logs_are_rotated_with_newsyslog(self):
         """The daemon logs must ship a newsyslog rule or they grow forever."""
@@ -202,6 +223,16 @@ class ServiceRegistrationTests(unittest.TestCase):
                         '/var/run/unifi_frontend_mcp.pid'):
             self.assertIn(pidfile, text, 'status needs %s' % pidfile)
 
+    def test_xmlrpc_sync_declares_the_model_section(self):
+        """HA settings sync (services_sync) copies the section named here to
+        the CARP peer and restarts the services listed."""
+        with open(self.INC) as handle:
+            text = handle.read()
+        self.assertIn('function unifi_frontend_xmlrpc_sync()', text)
+        self.assertIn("'section' => 'OPNsense.UnifiFrontend'", text)
+        for service in ('unifi_frontend_proxy', 'unifi_frontend_mcp'):
+            self.assertIn("'%s'" % service, text)
+
 
 class WiringTests(unittest.TestCase):
     def test_every_api_url_in_the_view_has_a_controller_action(self):
@@ -209,7 +240,8 @@ class WiringTests(unittest.TestCase):
             view = handle.read()
         # settings/get comes from ApiMutableModelControllerBase, not the plugin.
         inherited = {('settings', 'get')}
-        endpoints = set(re.findall(r"/api/unifi-frontend/([a-z]+)/([a-z]+)", view)) - inherited
+        # OPNsense actions may be camelCase in the URL (portOverrideAction).
+        endpoints = set(re.findall(r"/api/unifi-frontend/([a-z]+)/([A-Za-z]+)", view)) - inherited
         self.assertTrue(endpoints)
         for controller, action in sorted(endpoints):
             path = os.path.join(CONTROLLERS, 'Api', controller.capitalize() + 'Controller.php')

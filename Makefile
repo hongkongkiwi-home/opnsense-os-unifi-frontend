@@ -1,5 +1,5 @@
 PLUGIN_NAME=		unifi-frontend
-PLUGIN_VERSION=		1.0.2
+PLUGIN_VERSION=		1.0.3
 PLUGIN_COMMENT=		UniFi controller frontend: devices, clients, WLANs, networks, firewall, console and MCP
 PLUGIN_MAINTAINER=	andy@starship.nexus
 PLUGIN_TIER=		3

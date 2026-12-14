@@ -2,6 +2,8 @@
  * OPNsense Dashboard Widget for os-unifi-frontend.
  * Polls the plugin's own API: controller authentication, site health,
  * and the two helper daemons (console proxy, MCP server).
+ * Uses the BaseWidget helpers (ajaxCall, translations, dataChanged) the
+ * same way the core and plugin widgets do.
  */
 const esc = (v) => $('<div>').text(v == null ? '' : String(v)).html();
 const injectStyles = () => {
@@ -41,12 +43,14 @@ export default class UniFiFrontend extends BaseTableWidget {
 
     getMarkup() {
         injectStyles();
-        return '<div class="uf-w-root" id="unifi-frontend-widget-body">' +
-            '<div class="uf-w-empty">Loading...</div></div>';
+        return $('<div>').attr('id', 'unifi-frontend-widget-body')
+            .addClass('uf-w-root')
+            .append($('<div>').addClass('uf-w-empty').text(this.translations.loading));
     }
 
+    /** Unwrap the plugin envelope ({status, data|message}); reject otherwise. */
     apiGet(path) {
-        return $.ajax({ url: path, type: 'GET', dataType: 'json' }).then(function (response) {
+        return this.ajaxCall(path).then((response) => {
             if (!response || response.status !== 'ok') {
                 throw new Error((response && response.message) ? response.message : 'Request failed');
             }
@@ -54,47 +58,39 @@ export default class UniFiFrontend extends BaseTableWidget {
         });
     }
 
+    displayError(message) {
+        $('#unifi-frontend-widget-body').html(
+            $('<div>').addClass('uf-w-error').text(message));
+    }
+
     async onWidgetTick() {
-        const $body = $('#unifi-frontend-widget-body');
-        try {
-            const [info, subsystems, console, mcp] = await Promise.allSettled([
-                this.apiGet('/api/unifi-frontend/resources/describe'),
-                this.apiGet('/api/unifi-frontend/resources/health'),
-                this.apiGet('/api/unifi-frontend/console/status'),
-                this.apiGet('/api/unifi-frontend/mcp/status'),
-            ]);
-            const describe = info.status === 'fulfilled' ? info.value : null;
-            const health = subsystems.status === 'fulfilled' ? subsystems.value : [];
-            const consoleStatus = console.status === 'fulfilled' ? console.value : null;
-            const mcpStatus = mcp.status === 'fulfilled' ? mcp.value : null;
-            $body.html(this.render(describe, health, consoleStatus, mcpStatus,
-                info.status === 'rejected' ? info.reason.message : null));
-        } catch (error) {
-            $body.html('<div class="uf-w-error">' + esc(error.message) + '</div>');
+        const [info, subsystems, console, mcp] = await Promise.allSettled([
+            this.apiGet('/api/unifi-frontend/resources/describe'),
+            this.apiGet('/api/unifi-frontend/resources/health'),
+            this.apiGet('/api/unifi-frontend/console/status'),
+            this.apiGet('/api/unifi-frontend/mcp/status'),
+        ]);
+        const describe = info.status === 'fulfilled' ? info.value : null;
+        const health = subsystems.status === 'fulfilled' ? subsystems.value : [];
+        const consoleStatus = console.status === 'fulfilled' ? console.value : null;
+        const mcpStatus = mcp.status === 'fulfilled' ? mcp.value : null;
+
+        const snapshot = {
+            describe: describe ? [describe.url, describe.mode] : null,
+            totals: this.totals(health),
+            console: consoleStatus ? [consoleStatus.enabled, consoleStatus.running, consoleStatus.port] : null,
+            mcp: mcpStatus ? [mcpStatus.enabled, mcpStatus.running, mcpStatus.port] : null,
+            error: this.describeError(info),
+        };
+        // Redraw only when something changed: keeps the tick cheap and
+        // avoids hover flicker, like the core widgets do via dataChanged.
+        if (!this.dataChanged('unifi-frontend', snapshot)) {
+            return;
         }
+        $('#unifi-frontend-widget-body').html(this.render(snapshot));
     }
 
-    pill(kind, text) {
-        return '<span class="uf-w-pill ' + kind + '"><span class="uf-w-dot"></span>' +
-            esc(text) + '</span>';
-    }
-
-    render(describe, subsystems, consoleStatus, mcpStatus, error) {
-        const parts = [];
-        parts.push('<div class="uf-w-top">');
-        if (describe) {
-            parts.push('<span class="uf-w-host">' + esc(describe.url) + '</span>');
-            parts.push(this.pill('ok', describe.mode === 'api-key' ? 'API key' : 'Local account'));
-        } else {
-            parts.push('<span class="uf-w-host">Controller not configured</span>');
-            parts.push(this.pill('err', 'Unreachable'));
-        }
-        parts.push('</div>');
-
-        if (error) {
-            parts.push('<div class="uf-w-error">' + esc(error) + '</div>');
-        }
-
+    totals(subsystems) {
         const totals = { devices: 0, clients: 0, aps: 0, switches: 0 };
         (subsystems || []).forEach(function (entry) {
             totals.clients += Number(entry.num_user || 0);
@@ -102,28 +98,75 @@ export default class UniFiFrontend extends BaseTableWidget {
             totals.switches += Number(entry.num_switch || 0);
             totals.devices += Number(entry.num_adopted || 0);
         });
+        return totals;
+    }
+
+    /** ajaxCall rejects with {xhr, textStatus, errorThrown}; the envelope
+        failures arrive here as Error objects instead. */
+    describeError(settled) {
+        if (settled.status !== 'rejected') {
+            return null;
+        }
+        const reason = settled.reason;
+        if (reason instanceof Error) {
+            return reason.message;
+        }
+        if (reason && reason.errorThrown) {
+            return String(reason.errorThrown);
+        }
+        if (reason && reason.textStatus) {
+            return String(reason.textStatus);
+        }
+        return String(reason);
+    }
+
+    render(snapshot) {
+        const t = this.translations;
+        const parts = [];
+        parts.push('<div class="uf-w-top">');
+        if (snapshot.describe) {
+            parts.push('<span class="uf-w-host">' + esc(snapshot.describe[0]) + '</span>');
+            parts.push(this.pill('ok', snapshot.describe[1] === 'api-key' ? t.auth_api_key : t.auth_local));
+        } else {
+            parts.push('<span class="uf-w-host">' + esc(t.not_configured) + '</span>');
+            parts.push(this.pill('err', t.unreachable));
+        }
+        parts.push('</div>');
+
+        if (snapshot.error) {
+            parts.push('<div class="uf-w-error">' + esc(snapshot.error) + '</div>');
+        }
+
+        const totals = snapshot.totals || { devices: 0, clients: 0, aps: 0, switches: 0 };
         parts.push('<div class="uf-w-grid">');
-        parts.push(this.cell('Adopted devices', totals.devices));
-        parts.push(this.cell('Clients', totals.clients));
-        parts.push(this.cell('Access points', totals.aps));
-        parts.push(this.cell('Switches', totals.switches));
+        parts.push(this.cell(t.devices, totals.devices));
+        parts.push(this.cell(t.clients, totals.clients));
+        parts.push(this.cell(t.aps, totals.aps));
+        parts.push(this.cell(t.switches, totals.switches));
         parts.push('</div>');
 
         parts.push('<div class="uf-w-services">');
-        if (consoleStatus) {
-            parts.push(consoleStatus.running && consoleStatus.enabled
-                ? this.pill('ok', 'Console proxy : ' + consoleStatus.port)
-                : this.pill(consoleStatus.enabled ? 'warn' : 'muted',
-                    consoleStatus.enabled ? 'Console proxy stopped' : 'Console proxy off'));
+        if (snapshot.console) {
+            const [enabled, running, port] = snapshot.console;
+            parts.push(running && enabled
+                ? this.pill('ok', t.proxy + ' : ' + port)
+                : this.pill(enabled ? 'warn' : 'muted',
+                    enabled ? t.proxy_stopped : t.proxy_off));
         }
-        if (mcpStatus) {
-            parts.push(mcpStatus.running && mcpStatus.enabled
-                ? this.pill('ok', 'MCP server : ' + mcpStatus.port)
-                : this.pill(mcpStatus.enabled ? 'warn' : 'muted',
-                    mcpStatus.enabled ? 'MCP server stopped' : 'MCP server off'));
+        if (snapshot.mcp) {
+            const [enabled, running, port] = snapshot.mcp;
+            parts.push(running && enabled
+                ? this.pill('ok', t.mcp + ' : ' + port)
+                : this.pill(enabled ? 'warn' : 'muted',
+                    enabled ? t.mcp_stopped : t.mcp_off));
         }
         parts.push('</div>');
         return parts.join('');
+    }
+
+    pill(kind, text) {
+        return '<span class="uf-w-pill ' + kind + '"><span class="uf-w-dot"></span>' +
+            esc(text) + '</span>';
     }
 
     cell(label, value) {

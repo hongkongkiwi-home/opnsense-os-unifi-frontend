@@ -29,6 +29,8 @@ rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
        /usr/local/etc/rc.d/unifi_frontend_mcp \
        /usr/local/etc/inc/plugins.inc.d/unifi_frontend.inc \
        /etc/newsyslog.conf.d/unifi-frontend.conf \
+       /etc/rc.conf.d/unifi_frontend_proxy \
+       /etc/rc.conf.d/unifi_frontend_mcp \
        /var/run/unifi_frontend_proxy.pid \
        /var/run/unifi_frontend_mcp.pid \
        /var/log/unifi_frontend_proxy.log \

@@ -1,5 +1,36 @@
 # Changelog
 
+# Changelog
+
+## 1.0.3 - 2026-12-15
+
+Roadmap round: everything queued in the gap analysis shipped, gated by the
+verified-endpoint discipline.
+
+- **Registry 27 -> 39 resources:** traffic rules and traffic routes
+  (v2 API), WLAN groups, static routes, dynamic DNS, hotspot
+  packages/operators/accounts, guest vouchers (read), guest authorizations,
+  client history (`stat/alluser` via POST-list), DPI stats, and curated
+  settings writes (SNMP, NTP, remote syslog, device management) with
+  read-modify-write so a partial save cannot wipe unmodeled fields.
+- **v2 API support in the helper:** paths starting `v2/` resolve against
+  the mirrored v2 root; API-key mode answers honestly that they are
+  classic-only.
+- **Generic manager commands** (`cmd/<manager>` with whitelisted managers:
+  stamgr, devmgr, evtmgr, hotspot, sitemgr, backup) power alert
+  archive/archive-all, voucher create/revoke/extend, site
+  add/rename/delete and PoE per-port power-cycle from the UI.
+- **Port override editor:** fetch the device, edit the whole
+  `port_overrides` array as JSON, save through read-modify-write with
+  port_idx validation (whole-array replacement is the controller's own
+  semantics; a per-port form remains future work).
+- **Volt:** per-row Actions dropdown covering every helper command,
+  resource-aware toolbar (Add site / Archive all / Create voucher),
+  sortable + capped tables, save-applies daemon restarts.
+- Commands: `unauthorize-guest`, `force-provision`.
+- Rust allowlist normalises IPv4-mapped IPv6 peers; end-to-end CIDR
+  rejection test.
+
 ## 1.0.2 - 2026-12-14
 
 platform-conventions round:
