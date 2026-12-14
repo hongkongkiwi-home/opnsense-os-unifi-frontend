@@ -60,7 +60,7 @@ desc: "Drives an existing UniFi Network Application from the OPNsense GUI: inven
 scripts: {
   post-install: "if [ -f /usr/local/etc/rc.d/configd ]; then /usr/local/etc/rc.d/configd restart; fi\\nif [ -f /usr/local/opnsense/mvc/script/run_migrations.php ]; then /usr/local/opnsense/mvc/script/run_migrations.php OPNsense/UnifiFrontend; fi\\nif [ -x /usr/local/sbin/configctl ]; then /usr/local/sbin/configctl template reload OPNsense/UnifiFrontend >/dev/null 2>&1 || true; fi\\nrm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json\\nif [ -f /usr/local/etc/rc.configure_plugins ]; then /usr/local/etc/rc.configure_plugins POST_INSTALL; fi"
   pre-deinstall: "/usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy stop --config /usr/local/etc/unifi-frontend/proxy.json --pidfile /var/run/unifi_frontend_proxy.pid >/dev/null 2>&1 || true\\n/usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi_frontend_mcp.py stop --config /usr/local/etc/unifi-frontend/mcp.json --pidfile /var/run/unifi_frontend_mcp.pid >/dev/null 2>&1 || true"
-  post-deinstall: "rm -f /etc/newsyslog.conf.d/unifi-frontend\\nrm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json\\nif [ -f /usr/local/etc/rc.configure_plugins ]; then /usr/local/etc/rc.configure_plugins POST_DEINSTALL; fi\\nrm -rf /usr/local/etc/unifi-frontend /var/db/unifi-frontend"
+  post-deinstall: "rm -f /etc/newsyslog.conf.d/unifi-frontend.conf\\nrm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json\\nif [ -f /usr/local/etc/rc.configure_plugins ]; then /usr/local/etc/rc.configure_plugins POST_DEINSTALL; fi\\nrm -rf /usr/local/etc/unifi-frontend /var/db/unifi-frontend"
 }
 EOF
 )

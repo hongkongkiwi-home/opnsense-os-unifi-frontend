@@ -164,7 +164,10 @@ class TargetTests(unittest.TestCase):
                 line.strip().split(':', 1) for line in handle if line.strip()
             )
         self.assertIn('newsyslog.conf', targets)
-        self.assertEqual(targets['newsyslog.conf'], '/etc/newsyslog.conf.d/unifi-frontend')
+        # /etc/newsyslog.conf.d/ only includes *.conf; the unsuffixed
+        # name would be installed but never read by newsyslog.
+        # would be installed but never read by newsyslog.
+        self.assertEqual(targets['newsyslog.conf'], '/etc/newsyslog.conf.d/unifi-frontend.conf')
         with open(os.path.join(TEMPLATE_DIR, 'newsyslog.conf')) as handle:
             text = handle.read()
         self.assertIn('/var/log/unifi_frontend_proxy.log', text)
@@ -241,7 +244,7 @@ class WiringTests(unittest.TestCase):
                        'unifi-frontend-proxy', 'unifi_frontend_mcp.py',
                        'rc.d/unifi_frontend_proxy', 'rc.d/unifi_frontend_mcp',
                        'UniFiFrontend.js', 'unifi_frontend.inc',
-                       'newsyslog.conf.d/unifi-frontend',
+                       'newsyslog.conf.d/unifi-frontend.conf',
                        '/usr/local/etc/unifi-frontend', '/var/db/unifi-frontend'):
             self.assertIn(needle, text,
                           'uninstall.sh does not remove %s' % needle)

@@ -141,27 +141,37 @@ fn run_serve_prepared(
                 std::process::exit(1);
             }
         };
-        tokio::select! {
-            result = server.run(AsyncListener::from_std(listener).expect("listener conversion")) => {
-                if let Err(message) = result {
-                    eprintln!("unifi-proxy: {}", message);
-                    return 1;
+        // SIGHUP (newsyslog rotation) must reopen the log and keep
+        // serving; only terminate/interrupt may end the loop.
+        loop {
+            // select! moves its operands; clone per iteration so SIGHUP can
+            // loop (the listener fd is duplicated, not rebound).
+            let server = server.clone();
+            let listener = listener.try_clone().expect("listener clone");
+            tokio::select! {
+                result = server.run(AsyncListener::from_std(listener).expect("listener conversion")) => {
+                    if let Err(message) = result {
+                        eprintln!("unifi-proxy: {}", message);
+                        return 1;
+                    }
                 }
-            }
-            _ = sigterm.recv() => {
-                // Grace: let active writes and tunnels flush briefly.
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            }
-            _ = sigint.recv() => {}
-            _ = sighup.recv() => {
-                // newsyslog rotated the logfile: reopen fds 1 and 2 so the
-                // daemon keeps logging into the new file.
-                if let Err(message) = daemonize::reopen_logfile(logfile) {
-                    eprintln!("unifi-proxy: {}", message);
+                _ = sigterm.recv() => {
+                    // Grace: let active writes and tunnels flush briefly.
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    return 0;
+                }
+                _ = sigint.recv() => {
+                    return 0;
+                }
+                _ = sighup.recv() => {
+                    // newsyslog rotated the logfile: reopen fds 1 and 2 so
+                    // the daemon keeps logging into the new file.
+                    if let Err(message) = daemonize::reopen_logfile(logfile) {
+                        eprintln!("unifi-proxy: {}", message);
+                    }
                 }
             }
         }
-        0
     })
 }
 

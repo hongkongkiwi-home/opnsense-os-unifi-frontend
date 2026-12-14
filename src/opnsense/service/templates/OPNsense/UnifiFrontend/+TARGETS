@@ -1,4 +1,4 @@
 unifi_plugin_config.json:/usr/local/etc/unifi-frontend/config.json
 unifi_proxy_config.json:/usr/local/etc/unifi-frontend/proxy.json
 unifi_frontend_mcp_config.json:/usr/local/etc/unifi-frontend/mcp.json
-newsyslog.conf:/etc/newsyslog.conf.d/unifi-frontend
+newsyslog.conf:/etc/newsyslog.conf.d/unifi-frontend.conf
