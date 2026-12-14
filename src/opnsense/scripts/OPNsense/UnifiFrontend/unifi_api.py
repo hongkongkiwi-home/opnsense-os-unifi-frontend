@@ -140,7 +140,9 @@ RESOURCES = {
         'fields': ['name', 'enabled', 'security', 'wpa_mode', 'wpa_enc',
                    'passphrase', 'networkconf_id', 'wlan_band', 'hide_ssid',
                    'is_guest', 'usergroup_id', 'vlan_enabled', 'vlan',
-                   'mac_filter_enabled', 'mac_filter_policy', 'mac_filter_list'],
+                   'mac_filter_enabled', 'mac_filter_policy', 'mac_filter_list',
+                   'schedule_enabled', 'schedule', 'schedule_reversed',
+                   'schedule_with_duration'],
     },
     'networks': {
         'label': 'Networks',
@@ -261,6 +263,66 @@ RESOURCES = {
         'readonly': True,
         'columns': [_col('key', 'Section')],
     },
+    'wlan_groups': {
+        'label': 'WLAN groups',
+        'path': 's/{site}/rest/wlangroup',
+        'columns': [_col('name', 'Name')],
+        'fields': ['name'],
+    },
+    'static_routes': {
+        'label': 'Static routes',
+        'path': 's/{site}/rest/routing',
+        'columns': [_col('name', 'Name'), _col('enabled', 'Enabled', 'bool'),
+                    _col('static-route_network', 'Destination'),
+                    _col('static-route_nexthop', 'Next hop'),
+                    _col('static-route_type', 'Type')],
+        'fields': ['name', 'enabled', 'type', 'static-route_network',
+                   'static-route_nexthop', 'static-route_interface',
+                   'static-route_distance', 'static-route_type'],
+    },
+    'dynamic_dns': {
+        'label': 'Dynamic DNS',
+        'path': 's/{site}/rest/dynamicdns',
+        'columns': [_col('service', 'Service'), _col('host_name', 'Hostname'),
+                    _col('server', 'Server'), _col('interface', 'Interface')],
+        'fields': ['service', 'host_name', 'server', 'login', 'x_password',
+                   'interface', 'custom_service'],
+    },
+    'guests': {
+        'label': 'Guest authorizations',
+        'path': 's/{site}/stat/guest',
+        'readonly': True,
+        'columns': [_col('name', 'Name'), _col('mac', 'MAC'),
+                    _col('start', 'Authorized', 'epoch'),
+                    _col('end', 'Expires', 'epoch'),
+                    _col('authorized_by', 'By')],
+    },
+    'ap_stats_daily': {
+        'label': 'Daily AP stats',
+        'path': 's/{site}/stat/report/daily.ap',
+        'readonly': True,
+        'timespan_hours': 24,
+        'columns': [_col('xtime', 'Time', 'epoch'),
+                    _col('rx_bytes', 'Rx', 'number'),
+                    _col('tx_bytes', 'Tx', 'number')],
+    },
+    'gateway_stats_daily': {
+        'label': 'Daily gateway stats',
+        'path': 's/{site}/stat/report/daily.gw',
+        'readonly': True,
+        'timespan_hours': 24,
+        'columns': [_col('xtime', 'Time', 'epoch'),
+                    _col('wan_rx_bytes', 'WAN down', 'number'),
+                    _col('wan_tx_bytes', 'WAN up', 'number')],
+    },
+    'ap_groups': {
+        'label': 'AP groups',
+        'path': 'v2/site/{site}/apgroups',
+        'v2': True,
+        'columns': [_col('name', 'Name'),
+                    _col('device_macs', 'Devices', 'list')],
+        'fields': ['name', 'device_macs'],
+    },
     'events': {
         'label': 'Events',
         'path': 's/{site}/stat/event',
@@ -291,10 +353,11 @@ RESOURCES = {
 # on the device document (PUT rest/device), not a cmd/devmgr command.
 LED_COMMANDS = {'led-on': 'on', 'led-off': 'off', 'led-default': 'default'}
 DEVICE_COMMANDS = ('restart', 'locate-on', 'locate-off', 'upgrade', 'adopt',
-                   'force-adopt', 'speedtest', 'speak', 'forget')
+                   'force-adopt', 'speedtest', 'speak', 'forget',
+                   'force-provision')
 DEVICE_COMMANDS += tuple(LED_COMMANDS)
 CLIENT_COMMANDS = ('block-sta', 'unblock-sta', 'kick-sta', 'forget-sta',
-                   'authorize-guest')
+                   'authorize-guest', 'unauthorize-guest')
 MAC_RE = re.compile(r'^[A-Fa-f0-9]{2}(:[A-Fa-f0-9]{2}){5}$')
 
 
@@ -658,6 +721,15 @@ class UnifiClient(object):
     def api_url(self, path):
         self.connect()
         path = path.lstrip('/')
+        if path.startswith('v2/'):
+            if self.mode == 'api-key':
+                raise UnifiError(
+                    'this object is only served by the classic API: add a '
+                    'local account in the plugin settings')
+            # The v2 root mirrors the classic root (…/api -> …/v2/api),
+            # covering both /proxy/network/api and a bare /api.
+            v2_root = self.api_root.rsplit('/api', 1)[0] + '/v2/api'
+            return v2_root + '/' + path[len('v2/'):].replace('{site}', self.site)
         # Literal substitution: raw() accepts user paths, and str.format
         # would raise KeyError on any other brace pair in them.
         return '%s/%s' % (self.api_root, path.replace('{site}', self.site))
@@ -781,7 +853,10 @@ class UnifiClient(object):
             end = int(time.time())
             start = end - int(resource['timespan_hours']) * 3600
             path += '?start=%d&end=%d' % (start, end)
-        data = self.get(path)
+        if resource.get('list_method') == 'POST':
+            data = self.call('POST', path, resource.get('list_payload') or {})
+        else:
+            data = self.get(path)
         if not isinstance(data, dict):
             data = {'data': data}
         entries = data.get('data')

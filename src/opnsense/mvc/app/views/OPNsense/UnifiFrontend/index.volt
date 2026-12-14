@@ -28,6 +28,10 @@ $(document).ready(function () {
     var registry = null;
     var current = 'devices';
     var rows = [];
+    var sortState = {};   // current -> { key, asc }
+    var consoleRunning = false;
+    var mcpRunning = false;
+    var MAX_ROWS = 500;   // client-side cap; the filter still narrows everything
 
     function showError(error) {
         var message = (error && error.message) ? error.message : 'Request failed';
@@ -149,50 +153,92 @@ $(document).ready(function () {
 
     function renderTable() {
         var resource = registry[current];
+        var sort = sortState[current];
         var header = $('<tr>');
         resource.columns.forEach(function (column) {
-            header.append($('<th>').text(column.label));
+            var th = $('<th style="cursor: pointer;">')
+                .text(column.label + (sort && sort.key === column.key
+                                      ? (sort.asc ? ' \u2191' : ' \u2193') : ''));
+            th.on('click', function () {
+                if (sort && sort.key === column.key && sort.asc) {
+                    sortState[current] = { key: column.key, asc: false };
+                } else {
+                    sortState[current] = { key: column.key, asc: true };
+                }
+                renderTable();
+            });
+            header.append(th);
         });
         header.append($('<th style="width: 12em;">').text('{{ lang._("Actions") }}'));
         $('#unifi-table thead').empty().append(header);
-
         var filter = ($('#unifi-filter').val() || '').toLowerCase();
         var body = $('#unifi-table tbody').empty();
         var keys = resource.columns.map(function (column) { return column.key; });
-        var shown = 0;
-
-        (rows || []).forEach(function (row) {
-            if (filter) {
-                var haystack = keys.map(function (key) { return formatCell(row[key], 'text'); })
-                    .join(' ').toLowerCase();
-                if (haystack.indexOf(filter) === -1) {
-                    return;
-                }
+        var visible = (rows || []).filter(function (row) {
+            if (!filter) {
+                return true;
             }
-            shown += 1;
+            var haystack = keys.map(function (key) { return formatCell(row[key], 'text'); })
+                .join(' ').toLowerCase();
+            return haystack.indexOf(filter) !== -1;
+        });
+        if (sort) {
+            visible.sort(function (a, b) {
+                var left = a[sort.key];
+                var right = b[sort.key];
+                if (typeof left === 'number' && typeof right === 'number') {
+                    return sort.asc ? left - right : right - left;
+                }
+                left = (left === null || left === undefined) ? '' : String(left);
+                right = (right === null || right === undefined) ? '' : String(right);
+                var order = left.localeCompare(right);
+                return sort.asc ? order : -order;
+            });
+        }
+        var shown = 0;
+        visible.slice(0, MAX_ROWS).forEach(function (row) {
             var tr = $('<tr>');
             resource.columns.forEach(function (column) {
                 tr.append($('<td>').text(formatCell(row[column.key], column.type)));
             });
             var actions = $('<td>').addClass('unifi-actions');
+            var commands = [];
             if (current === 'devices') {
                 // Single LED toggle: the button mirrors the row's current
                 // override ('default' counts as on, since the site-wide
                 // default is LEDs enabled).
                 var ledOn = row.led_override !== 'off';
-                actions.append(rowButton(ledOn ? 'LED off' : 'LED on', 'device',
-                    row._id || row.mac, ledOn ? 'led-off' : 'led-on'));
-                actions.append(rowButton('Restart', 'device', row._id || row.mac, 'restart'));
-                actions.append(rowButton('Locate on', 'device', row._id || row.mac, 'locate-on'));
-                actions.append(rowButton('Locate off', 'device', row._id || row.mac, 'locate-off'));
-                actions.append(rowButton('Upgrade', 'device', row._id || row.mac, 'upgrade'));
+                commands.push([ledOn ? 'LED off' : 'LED on', ledOn ? 'led-off' : 'led-on']);
+                commands.push(['Restart', 'restart']);
+                commands.push(['Locate on', 'locate-on']);
+                commands.push(['Locate off', 'locate-off']);
+                commands.push(['Speed test', 'speedtest']);
+                commands.push(['Adopt', 'adopt']);
+                commands.push(['Force adopt', 'force-adopt']);
+                commands.push(['Forget', 'forget']);
             } else if (current === 'clients') {
-                actions.append(rowButton(row.blocked ? 'Unblock' : 'Block', 'client', row.mac,
-                    row.blocked ? 'unblock-sta' : 'block-sta'));
+                commands.push([row.blocked ? 'Unblock' : 'Block', row.blocked ? 'unblock-sta' : 'block-sta']);
                 if (!row.blocked) {
-                    actions.append(rowButton('Kick', 'client', row.mac, 'kick-sta'));
-                    actions.append(rowButton('Authorize guest', 'client', row.mac, 'authorize-guest'));
+                    commands.push(['Kick', 'kick-sta']);
+                    commands.push(['Authorize guest', 'authorize-guest']);
                 }
+                commands.push(['Forget', 'forget-sta']);
+            }
+            if (commands.length) {
+                var kind = current === 'devices' ? 'device' : 'client';
+                var identifier = current === 'devices' ? (row._id || row.mac) : row.mac;
+                var wrap = $('<div class="dropdown" style="display:inline-block;">');
+                var toggle = $('<button type="button" class="btn btn-xs btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">')
+                    .text('{{ lang._("Actions") }} ').append($('<span class="caret">'));
+                var menu = $('<ul class="dropdown-menu dropdown-menu-right">');
+                commands.forEach(function (def) {
+                    menu.append($('<li>').append($('<a href="#">').text(def[0]).on('click', function (event) {
+                        event.preventDefault();
+                        rowButton(def[0], kind, identifier, def[1]);
+                    })));
+                });
+                wrap.append(toggle).append(menu);
+                actions.append(wrap);
             }
             if (!resource.readonly) {
                 actions.append($('<button type="button" class="btn btn-xs btn-default">')
@@ -201,17 +247,21 @@ $(document).ready(function () {
             tr.append(actions);
             body.append(tr);
         });
-
         if (shown === 0) {
             body.append($('<tr>').append($('<td colspan="99" class="text-muted">')
                 .text('{{ lang._("Nothing to show") }}')));
         }
-        $('#unifi-count').text(shown + ' / ' + (rows || []).length);
+        var summary = '{{ lang._("Showing") }} ' + shown + ' / ' + (rows || []).length;
+        if (visible.length > shown) {
+            summary += ' \u00b7 ' + visible.length + ' {{ lang._("match the filter; refine it to see more") }}';
+        }
+        $('#unifi-count').text(summary);
     }
 
     function rowButton(label, kind, identifier, command) {
         var destructive = command === 'upgrade' || command === 'forget'
-            || command === 'force-adopt' || command === 'kick-sta';
+            || command === 'forget-sta' || command === 'force-adopt'
+            || command === 'kick-sta';
         return $('<button type="button" class="btn btn-xs btn-default">').text(label).on('click', function () {
             if (destructive
                 && !window.confirm('{{ lang._("Run") }} "' + label + '"?')) {
@@ -245,8 +295,7 @@ $(document).ready(function () {
         }
         $('#unifi-collection-title').text(resource.label);
         $('#unifi-new').toggleClass('hidden', !!resource.readonly || !!resource.singleton);
-        $('#unifi-filter').toggleClass('hidden', !!resource.readonly)
-            .val('').trigger('input');
+        $('#unifi-filter').removeClass('hidden').val('').trigger('input');
         apiGet('/api/unifi-frontend/resources/search/' + encodeURIComponent(current)).then(function (data) {
             rows = data || [];
             renderTable();
@@ -375,6 +424,8 @@ $(document).ready(function () {
 
     function loadConsole() {
         apiGet('/api/unifi-frontend/console/status').then(function (status) {
+            consoleRunning = !!(status.running && status.enabled);
+            // (the remainder of this handler renders the console tab)
             var frame = $('#unifi-console-frame');
             if (status.running && status.url) {
                 if (frame.attr('src') !== status.url) {
@@ -406,7 +457,8 @@ $(document).ready(function () {
     // -------------------------------------------------------------------- mcp
 
     function loadMcp() {
-        apiGet('/api/unifi-frontend/mcp/status').then(function (status) {
+        return apiGet('/api/unifi-frontend/mcp/status').then(function (status) {
+            mcpRunning = !!(status.running && status.enabled);
             $('#unifi-mcp-state').text(status.running ? '{{ lang._("running") }}' : '{{ lang._("stopped") }}');
             $('#unifi-mcp-endpoint').text(status.endpoint || '');
             $('#unifi-mcp-note').toggleClass('hidden', status.enabled && status.running)
@@ -460,12 +512,22 @@ $(document).ready(function () {
     });
     $('#save-console').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_console', function () {
-            loadConsole();
+            // Settings only take effect when the daemon (re)starts; do it
+            // for the user if it was running.
+            if (consoleRunning) {
+                apiPost('/api/unifi-frontend/console/restart', {}).then(loadConsole).catch(showError);
+            } else {
+                loadConsole();
+            }
         });
     });
     $('#save-mcp').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_mcp', function () {
-            loadMcp();
+            if (mcpRunning) {
+                apiPost('/api/unifi-frontend/mcp/restart', {}).then(loadMcp).catch(showError);
+            } else {
+                loadMcp();
+            }
         });
     });
     $('#mcp-rotate').on('click', function () {

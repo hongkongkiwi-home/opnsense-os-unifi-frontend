@@ -38,6 +38,13 @@
         <help>Absolute path to the matching PEM private key.</help>
     </field>
     <field>
+        <id>unifi.console.allow_plain</id>
+        <label>Serve plain HTTP (no certificate, labs only)</label>
+        <type>checkbox</type>
+        <advanced>true</advanced>
+        <help>Only when no cert/key is configured. The listener then has no TLS at all.</help>
+    </field>
+    <field>
         <id>unifi.console.verify_upstream</id>
         <label>Verify the controller certificate</label>
         <type>checkbox</type>

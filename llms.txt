@@ -7,10 +7,11 @@
 - **OPNsense Menu:** `Services → UniFi Frontend`; Dashboard widget `UniFi Frontend`
 - **PHP namespace:** `OPNsense\UnifiFrontend`; model mount `//OPNsense/UnifiFrontend`
 - **ACL patterns:** `ui/unifi-frontend/*`, `api/unifi-frontend/*`
-- **configd service:** `unifi_frontend.<action>` (see `actions_unifi_frontend.conf`)
+- **configd service:** `unifi_frontend <action>` (space-separated; see `actions_unifi_frontend.conf`)
 - **Config / state:** `/usr/local/etc/unifi-frontend/` (config.json, proxy.json, mcp.json, exported TLS), `/var/db/unifi-frontend/` (session cache)
 - **Daemons:** `unifi-frontend-proxy` (Rust, console tab), `unifi_frontend_mcp.py` (optional MCP server)
 - **Single source of truth:** the `RESOURCES` registry in `unifi_api.py`; UI, configd and MCP all derive from it
+- **Coverage:** 25 resources (see README table); device/client commands incl. LED, locate, speedtest, adopt, guest authorize/unauthorize
 
 ## Registry coverage
 devices, clients, sites, WLANs, networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, administrators, neighbouring APs, events, alerts, daily site stats, site settings. Device actions: restart, locate, upgrade, adopt, force-adopt, speedtest, speak, forget. Client actions: block, unblock, kick, forget, authorize-guest.

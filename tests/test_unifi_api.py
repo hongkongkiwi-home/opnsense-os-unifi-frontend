@@ -306,6 +306,42 @@ class RegistryCoverageTests(ControllerTestCase):
         self.assertIn('start=', query)
         self.assertIn('end=', query)
 
+    def test_new_coverage_resources(self):
+        client = self.client()
+        self.assertEqual(client.resource_list('wlan_groups')[0]['name'], 'Default')
+        routes = client.resource_list('static_routes')
+        self.assertEqual(routes[0]['static-route_nexthop'], '10.0.0.254')
+        client.resource_add('static_routes', {'name': 'x'})
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(path, '/api/s/default/rest/routing')
+        self.assertEqual(client.resource_list('dynamic_dns')[0]['host_name'],
+                         'home.example.org')
+        guests = client.resource_list('guests')
+        self.assertEqual(guests[0]['mac'], 'aa:bb:cc:dd:ee:02')
+        self.assertEqual(client.resource_list('ap_stats_daily')[0]['tx_bytes'], 20)
+        self.assertEqual(client.resource_list('gateway_stats_daily')[0]['wan_rx_bytes'],
+                         1000)
+        with self.assertRaises(unifi_api.UnifiError):
+            client.resource_add('guests', {})
+
+    def test_v2_ap_groups_crud(self):
+        client = self.client()
+        groups = client.resource_list('ap_groups')
+        self.assertEqual(groups[0]['name'], 'upstairs')
+        client.resource_add('ap_groups', {'name': 'downstairs'})
+        method, path, body, _ = self.server.state.last_write
+        self.assertEqual(path, '/proxy/network/v2/api/site/default/apgroups')
+        client.resource_set('ap_groups', 'ag1', {'name': 'renamed'})
+        client.resource_delete('ap_groups', 'ag1')
+        self.assertEqual(self.server.state.last_write[0], 'DELETE')
+
+    def test_unauthorize_guest_command(self):
+        client = self.client()
+        client.client_command('aa:bb:cc:dd:ee:02', 'unauthorize-guest')
+        self.assertEqual(self.server.state.last_write[2]['cmd'], 'unauthorize-guest')
+        client.device_command('d1', 'force-provision')
+        self.assertEqual(self.server.state.last_write[2]['cmd'], 'force-provision')
+
     def test_api_key_mode_reads_integration_inventory(self):
         client = self.client(api_key='good-key', username='', password='')
         devices = client.resource_list('devices')
@@ -339,6 +375,30 @@ class RegistryCoverageTests(ControllerTestCase):
         self.assertEqual(self.server.state.last_write[2]['minutes'], 30)
         with self.assertRaises(unifi_api.UnifiError):
             client.client_command('aa:bb:cc:dd:ee:ff', 'explode')
+    def test_device_led_override(self):
+        client = self.client()
+        # The LED override PUTs to the REST device store, keyed on _id.
+        client.device_command('d1', 'led-off')
+        self.assertEqual(self.server.state.last_write[1],
+                         '/api/s/default/rest/device/d1')
+        self.assertEqual(self.server.state.last_write[2],
+                         {'led_override': 'off'})
+        # A MAC-shaped identifier resolves to the device _id first.
+        client.device_command('aa:bb:cc:dd:ee:01', 'led-on')
+        self.assertEqual(self.server.state.last_write[1],
+                         '/api/s/default/rest/device/d1')
+        self.assertEqual(self.server.state.last_write[2],
+                         {'led_override': 'on'})
+        client.device_command('d1', 'led-default')
+        self.assertEqual(self.server.state.last_write[2],
+                         {'led_override': 'default'})
+        with self.assertRaises(unifi_api.UnifiError):
+            client.device_command('d1', 'led-bogus')
+    def test_device_led_requires_classic_api(self):
+        client = self.client(api_key='good-key', username='', password='')
+        with self.assertRaises(unifi_api.UnifiError) as caught:
+            client.device_command('d1', 'led-off')
+        self.assertIn('classic API', str(caught.exception))
 
 
 

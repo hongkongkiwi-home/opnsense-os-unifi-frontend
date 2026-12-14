@@ -77,6 +77,10 @@
                 <default>0</default>
                 <Required>Y</Required>
             </verify_upstream>
+            <allow_plain type="BooleanField">
+                <default>0</default>
+                <Required>Y</Required>
+            </allow_plain>
             <allow_cidrs type="TextField">
                 <Required>N</Required>
                 <mask>/^([0-9a-fA-F.:]+\/[0-9]{1,3})(,\s*[0-9a-fA-F.:]+\/[0-9]{1,3})*,?$/</mask>

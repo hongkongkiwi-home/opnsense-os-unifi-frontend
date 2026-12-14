@@ -439,5 +439,64 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'no pidfile')
 
 
+
+class AllowCidrTests(unittest.TestCase):
+    """End-to-end allowlist enforcement: 127.0.0.1 outside the CIDR."""
+
+    def test_outside_cidr_is_rejected(self):
+        if find_binary() is None:
+            raise unittest.SkipTest('unifi-proxy binary not built')
+        tmp = tempfile.mkdtemp(prefix='unifi-proxy-cidr-')
+        try:
+            cert, key = make_cert(tmp)
+            upstream = ThreadedServer(('127.0.0.1', 0), UpstreamHandler)
+            upstream.state = UpstreamState()
+            upstream.upstream_host = '127.0.0.1'
+            upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+            upstream_thread.start()
+            port = free_port()
+            config_path = os.path.join(tmp, 'proxy.json')
+            with open(config_path, 'w') as handle:
+                json.dump({
+                    'enabled': True,
+                    'listen': '127.0.0.1',
+                    'port': port,
+                    'upstream': 'https://127.0.0.1:%d' % upstream.server_address[1],
+                    'verify_upstream': False,
+                    'cert': cert,
+                    'key': key,
+                    'allow_cidrs': ['10.0.0.0/8'],
+                }, handle)
+            proc = subprocess.Popen(
+                [find_binary(), 'serve', '--config', config_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            deadline = time.time() + 10
+            rejected = False
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    break
+                try:
+                    context = ssl._create_unverified_context()
+                    conn = http.client.HTTPSConnection('127.0.0.1', port,
+                                                       context=context, timeout=2)
+                    conn.request('GET', '/__unifi_frontend_proxy/health')
+                    conn.getresponse().read()
+                    # A response means the peer was NOT rejected.
+                    time.sleep(0.2)
+                    continue
+                except (ssl.SSLError, OSError, http.client.HTTPException):
+                    # No HTTP answer at all: the proxy closed before the
+                    # handshake completed (the documented reject behaviour).
+                    rejected = True
+                    break
+            proc.terminate()
+            proc.wait(timeout=10)
+            upstream.shutdown()
+            upstream.server_close()
+            self.assertTrue(rejected, 'peer outside allow_cidrs got a response')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -37,10 +37,10 @@ Three replaceable pieces, all driven by one resource registry:
 
 | Area | Objects |
 | --- | --- |
-| Inventory (read) | devices, clients, sites, events, alerts, administrators, neighbouring APs, daily site stats, site health |
-| Editing (CRUD) | WLANs, networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, site settings |
-| Device actions | restart, locate, upgrade, adopt, force-adopt, speedtest, speak, forget |
-| Client actions | block, unblock, kick, forget, authorize guest (with minutes) |
+| Inventory (read) | devices, clients, sites, events, alerts, administrators, neighbouring APs, guest authorizations, daily site/AP/gateway stats, recent sessions, system settings, site health |
+| Editing (CRUD) | WLANs (incl. schedules), networks, switch port profiles, firewall rules, firewall groups, port forwards, user groups, RADIUS profiles, known clients, WLAN groups, static routes, dynamic DNS, AP groups (v2), site settings |
+| Device actions | restart, LED on/off, locate on/off, upgrade, adopt, force-adopt, speedtest, speak, forget, force-provision |
+| Client actions | block, unblock, kick, forget, authorize guest (with minutes), unauthorize guest |
 
 Adding an object type is **one registry entry** — no new PHP route, menu
 pattern or MCP tool is needed.
@@ -189,12 +189,26 @@ a controller action), and a parse check of the widget script.
 
 ## Status
 
-Works end to end in the offline suites. Not yet exercised on a live
-OPNsense box — the remaining unknown is the configd dotted action naming on
-a real configd, which `sh /usr/local/share/os-unifi-frontend/live-check.sh`
-verifies in one command on the box (the WebGUI certificate export is
-verified against upstream OPNsense source). A lab box pass is the next
-step; see `AGENTS.md` for the full invariant list.
+Works end to end in the offline suites, and the platform assumptions have
+been verified on a live OPNsense 26.7 box (configd wire form, certificate
+export, rendered configs at 0600). `sh
+/usr/local/share/os-unifi-frontend/live-check.sh` re-verifies action
+addressing, controller reads and the TLS handshake in one command on the
+box; see `AGENTS.md` for the full invariant list.
+
+## Roadmap
+
+Verified endpoints queued behind machinery, in rough value order: Smart
+Firewall traffic rules/routes (v2 API — needs v2 envelope verification and
+nested-object handling), per-switch port overrides (bespoke per-port
+dialog — whole-array replacement makes the generic editor dangerous),
+curated settings writes with read-modify-write (SNMP, NTP, remote syslog,
+management, connectivity), hotspot packages/operators/vouchers, client
+history (`stat/alluser` — needs POST-list payloads), site
+create/rename, alert archiving, PoE port power-cycle (needs a third
+configd argument), DPI stats. Candidates are only added once their
+endpoint and field names are verified; until then they stay reachable
+through the `raw` escape hatch.
 
 ## Naming
 

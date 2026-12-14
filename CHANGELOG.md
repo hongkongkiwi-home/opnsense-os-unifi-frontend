@@ -2,7 +2,7 @@
 
 ## 1.0.2 - 2026-12-14
 
-followed by closing the items previously noted as deliberately unchanged:
+platform-conventions round:
 
 - **Guest authorization minutes in the GUI:** the clients tab has an
   *Authorize guest* button that prompts for the number of minutes (default

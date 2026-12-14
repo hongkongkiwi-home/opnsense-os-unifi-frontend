@@ -23,7 +23,8 @@ class ControllerState(object):
         self.requests = []
         self.wlans = [{'_id': 'w1', 'name': 'home'}]
         self.devices = [{'_id': 'd1', 'name': 'ap-1', 'model': 'U7PG2',
-                         'state': 1, 'mac': 'aa:bb:cc:dd:ee:01'}]
+                         'state': 1, 'mac': 'aa:bb:cc:dd:ee:01',
+                         'led_override': 'default'}]
         self.sites = [{'name': 'default', 'desc': 'Default'}]
         self.last_write = None
         self.last_query = ''
@@ -47,6 +48,23 @@ class ControllerState(object):
                            'signal': -70, 'band': '5g', 'security': 'WPA2'}]
         self.daily_stats = [{'xtime': 1700000000, 'wan_rx_bytes': 1000,
                              'wan_tx_bytes': 500, 'num_sta': 3}]
+        self.rest_stores['wlangroup'] = [{'_id': 'wg1', 'name': 'Default'}]
+        self.rest_stores['routing'] = [{'_id': 'rt1', 'name': 'lab-route',
+                                        'enabled': True, 'type': 'static-route',
+                                        'static-route_network': '10.9.0.0/24',
+                                        'static-route_nexthop': '10.0.0.254',
+                                        'static-route_distance': '1',
+                                        'static-route_type': 'nexthop-route'}]
+        self.rest_stores['dynamicdns'] = [{'_id': 'dd1', 'service': 'dyndns',
+                                           'host_name': 'home.example.org',
+                                           'server': 'members.dyndns.org',
+                                           'interface': 'wan'}]
+        self.guests = [{'name': 'phone', 'mac': 'aa:bb:cc:dd:ee:02',
+                        'start': 1700000000, 'end': 1700086400,
+                        'authorized_by': 'admin'}]
+        self.ap_groups = [{'_id': 'ag1', 'name': 'upstairs',
+                           'device_macs': ['aa:bb:cc:dd:ee:01']}]
+        self.ap_stats = [{'xtime': 1700000000, 'rx_bytes': 10, 'tx_bytes': 20}]
         self.integration_devices = [{'id': 'd1', 'name': 'ap-1',
                                      'mac': 'aa:bb:cc:dd:ee:01',
                                      'model': 'U7PG2'}]
@@ -179,11 +197,35 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.admins})
         if path == '/api/s/default/stat/rogueap':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.rogue_aps})
+        if path == '/api/s/default/stat/guest':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.guests})
+        if path == '/api/s/default/stat/report/daily.ap':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.ap_stats})
+        if path == '/api/s/default/stat/report/daily.gw':
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.daily_stats})
         if path == '/api/s/default/stat/sessions':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
                 {'start': 1700000000, 'proto_name': 'TCP', 'src_ip': '10.0.0.5',
                  'src_port': 44300, 'dst_ip': '1.2.3.4', 'dst_port': 443,
                  'bytes': 12345}]})
+        # v2 AP groups: the v2 root mirrors the classic root and serves
+        # the same {data: [...]} envelope.
+        if path == '/proxy/network/v2/api/site/default/apgroups':
+            if method == 'GET':
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.ap_groups})
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            created = dict(body or {}, _id='ag2')
+            state.ap_groups.append(created)
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [created]})
+        if path.startswith('/proxy/network/v2/api/site/default/apgroups/'):
+            identifier = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            if method == 'DELETE':
+                state.ap_groups = [g for g in state.ap_groups
+                                   if g.get('_id') != identifier]
+                return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
+            updated = dict(body or {}, _id=identifier)
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': [updated]})
         if path == '/api/s/default/get/setting':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': [
                 {'key': 'super_snmp', '_id': 's1'}, {'key': 'super_mgmt', '_id': 's2'}]})
@@ -198,6 +240,14 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/api/s/default/cmd/stamgr', '/api/s/default/cmd/devmgr'):
             state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': []})
+        if path.startswith('/api/s/default/rest/device/'):
+            identifier = path.rsplit('/', 1)[1]
+            state.last_write = (method, path, body, self.headers.get('X-CSRF-Token'))
+            for device in state.devices:
+                if device.get('_id') == identifier:
+                    device.update(body or {})
+                    return self._send(200, {'meta': {'rc': 'ok'}, 'data': [device]})
+            return self._send(404, {'meta': {'rc': 'error', 'msg': 'not found'}})
         return self._send(404, {'meta': {'rc': 'error', 'msg': 'not found'}})
 
 

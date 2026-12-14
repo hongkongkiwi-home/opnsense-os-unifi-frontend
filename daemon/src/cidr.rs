@@ -74,6 +74,16 @@ pub fn client_allowed(peer: &str, allow_cidrs: &[IpNet]) -> bool {
         Ok(addr) => addr,
         Err(_) => return false,
     };
+    // A dual-stack listener hands IPv4 peers over as ::ffff:a.b.c.d;
+    // compare them against IPv4 CIDRs in their native form (parity with
+    // the MCP server's allowlist).
+    let address = match address {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        v4 => v4,
+    };
     allow_cidrs.iter().any(|net| net.contains(address))
 }
 
@@ -109,6 +119,13 @@ mod tests {
         let list = nets(&["2001:db8::/32"]);
         assert!(client_allowed("2001:db8::1", &list));
         assert!(!client_allowed("10.0.0.1", &list));
+    }
+
+    #[test]
+    fn v4_mapped_peers_match_v4_cidrs() {
+        let list = nets(&["10.0.0.0/8"]);
+        assert!(client_allowed("::ffff:10.1.2.3", &list));
+        assert!(!client_allowed("::ffff:192.0.2.5", &list));
     }
 
     #[test]
