@@ -17,7 +17,11 @@ SRC_DIR="$(find "$TMPDIR" -maxdepth 1 -type d -name 'opnsense-os-unifi-frontend-
 
 echo "==> Copying plugin files to /usr/local/..."
 cp -R "$SRC_DIR/src/opnsense" /usr/local/
-cp -R "$SRC_DIR/src/usr/local/etc" /usr/local/etc/
+mkdir -p /usr/local/etc
+# Copy the CONTENTS: /usr/local/etc always exists, and cp -R into it
+# would nest everything under /usr/local/etc/etc.
+cp -R "$SRC_DIR/src/usr/local/etc/"* /usr/local/etc/
+find /usr/local/opnsense /usr/local/etc/rc.d /usr/local/etc/inc -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 mkdir -p /usr/local/etc/unifi-frontend
 if [ -f "$SRC_DIR/scripts/live-check.sh" ]; then
     mkdir -p /usr/local/share/os-unifi-frontend

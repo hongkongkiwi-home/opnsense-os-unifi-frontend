@@ -1,5 +1,5 @@
 {#
- # Copyright (c) 2026 The os-unifi contributors
+ # Copyright (c) 2026 The os-unifi-frontend contributors
  # All rights reserved.
  #
  # Redistribution and use in source and binary forms, with or without
@@ -71,6 +71,11 @@ $(document).ready(function () {
             var days = Math.floor(seconds / 86400);
             var hours = Math.floor((seconds % 86400) / 3600);
             return days + 'd ' + hours + 'h';
+        }
+        if (type === 'led') {
+            if (value === 'on') { return '{{ lang._("On") }}'; }
+            if (value === 'off') { return '{{ lang._("Off") }}'; }
+            return '{{ lang._("Site default") }}';
         }
         if (Array.isArray(value)) {
             return value.join(', ');
@@ -171,6 +176,12 @@ $(document).ready(function () {
             });
             var actions = $('<td>').addClass('unifi-actions');
             if (current === 'devices') {
+                // Single LED toggle: the button mirrors the row's current
+                // override ('default' counts as on, since the site-wide
+                // default is LEDs enabled).
+                var ledOn = row.led_override !== 'off';
+                actions.append(rowButton(ledOn ? 'LED off' : 'LED on', 'device',
+                    row._id || row.mac, ledOn ? 'led-off' : 'led-on'));
                 actions.append(rowButton('Restart', 'device', row._id || row.mac, 'restart'));
                 actions.append(rowButton('Locate on', 'device', row._id || row.mac, 'locate-on'));
                 actions.append(rowButton('Locate off', 'device', row._id || row.mac, 'locate-off'));
@@ -233,7 +244,7 @@ $(document).ready(function () {
             return;
         }
         $('#unifi-collection-title').text(resource.label);
-        $('#unifi-new').toggleClass('hidden', !!resource.readonly);
+        $('#unifi-new').toggleClass('hidden', !!resource.readonly || !!resource.singleton);
         $('#unifi-filter').toggleClass('hidden', !!resource.readonly)
             .val('').trigger('input');
         apiGet('/api/unifi-frontend/resources/search/' + encodeURIComponent(current)).then(function (data) {
@@ -317,7 +328,7 @@ $(document).ready(function () {
                     } catch (error) {
                         showError(new Error('{{ lang._("Field") }} "' + name + '": ' + error.message));
                         payload = null;
-                        return;
+                        return false; // stop the loop, not just this field
                     }
                 }
             }
@@ -420,6 +431,7 @@ $(document).ready(function () {
         if (target === '#tab-status') { loadStatus(); }
         if (target === '#tab-collections') { loadCollection(); }
         if (target === '#tab-console') { loadConsole(); }
+        if (target === '#tab-settings') { loadMcp(); }
     });
 
     $('#unifi-filter').on('input', renderTable);

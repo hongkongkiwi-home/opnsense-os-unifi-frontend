@@ -24,20 +24,14 @@ pub fn daemonize(
     unsafe {
         let mut pipe_fds = [0i32; 2];
         if libc::pipe(pipe_fds.as_mut_ptr()) != 0 {
-            return Err(format!(
-                "pipe failed: {}",
-                std::io::Error::last_os_error()
-            ));
+            return Err(format!("pipe failed: {}", std::io::Error::last_os_error()));
         }
         let (read_fd, write_fd) = (pipe_fds[0], pipe_fds[1]);
         let first = libc::fork();
         if first < 0 {
             libc::close(read_fd);
             libc::close(write_fd);
-            return Err(format!(
-                "fork failed: {}",
-                std::io::Error::last_os_error()
-            ));
+            return Err(format!("fork failed: {}", std::io::Error::last_os_error()));
         }
         if first > 0 {
             libc::close(write_fd);
@@ -52,10 +46,7 @@ pub fn daemonize(
         }
         libc::close(read_fd);
         if libc::setsid() < 0 {
-            let message = format!(
-                "setsid failed: {}",
-                std::io::Error::last_os_error()
-            );
+            let message = format!("setsid failed: {}", std::io::Error::last_os_error());
             let report = format!("err:{}", message);
             libc::write(
                 write_fd,
@@ -69,10 +60,7 @@ pub fn daemonize(
         std::env::set_var("UNIFI_PROXY_REPORT_FD", write_fd.to_string());
         let second = libc::fork();
         if second < 0 {
-            let report = format!(
-                "err:fork failed: {}",
-                std::io::Error::last_os_error()
-            );
+            let report = format!("err:fork failed: {}", std::io::Error::last_os_error());
             libc::write(
                 write_fd,
                 report.as_ptr() as *const libc::c_void,
@@ -170,11 +158,7 @@ unsafe fn report_success_to_parent() {
     if let Ok(raw) = std::env::var("UNIFI_PROXY_REPORT_FD") {
         if let Ok(fd) = raw.parse::<i32>() {
             let report = format!("ok:{}", std::process::id());
-            libc::write(
-                fd,
-                report.as_ptr() as *const libc::c_void,
-                report.len(),
-            );
+            libc::write(fd, report.as_ptr() as *const libc::c_void, report.len());
         }
     }
 }
@@ -194,11 +178,7 @@ unsafe fn report_failure_to_parent(message: &str) {
     if let Ok(raw) = std::env::var("UNIFI_PROXY_REPORT_FD") {
         if let Ok(fd) = raw.parse::<i32>() {
             let report = format!("err:{}", message);
-            libc::write(
-                fd,
-                report.as_ptr() as *const libc::c_void,
-                report.len(),
-            );
+            libc::write(fd, report.as_ptr() as *const libc::c_void, report.len());
             libc::close(fd);
         }
     }
@@ -207,8 +187,7 @@ unsafe fn report_failure_to_parent(message: &str) {
 /// Reopen the logfile onto fds 1 and 2. Called on SIGHUP after newsyslog has
 /// rotated the file away, so the daemon keeps writing to the fresh file.
 pub fn reopen_logfile(path: &str) -> Result<(), String> {
-    let cpath = CString::new(path)
-        .map_err(|_| "logfile path contains NUL".to_string())?;
+    let cpath = CString::new(path).map_err(|_| "logfile path contains NUL".to_string())?;
     let fd = unsafe {
         libc::open(
             cpath.as_ptr(),
@@ -239,10 +218,7 @@ pub fn write_pidfile(pidfile: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(
-            pidfile,
-            std::fs::Permissions::from_mode(0o644),
-        );
+        let _ = std::fs::set_permissions(pidfile, std::fs::Permissions::from_mode(0o644));
     }
     Ok(())
 }

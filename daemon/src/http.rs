@@ -57,8 +57,10 @@ pub fn parse_head(raw: &[u8]) -> Result<(String, Headers), String> {
         let (name, value) = line
             .split_once(':')
             .ok_or_else(|| format!("malformed header line: {:?}", line))?;
-        if name.contains('\n') || name.contains('\r')
-            || value.contains('\n') || value.contains('\r')
+        if name.contains('\n')
+            || name.contains('\r')
+            || value.contains('\n')
+            || value.contains('\r')
         {
             // Bare CR/LF inside a header is an injection attempt; reject
             // instead of forwarding a forged header downstream.
@@ -98,9 +100,7 @@ pub fn header_get<'a>(headers: &'a Headers, name: &str) -> Option<&'a [u8]> {
 /// Read until the first `\r\n\r\n`, capped at `MAX_HEAD` bytes. Works on a
 /// buffered reader so any body bytes that arrived with the head stay in the
 /// buffer for the body reader.
-pub async fn read_head<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-) -> Result<Vec<u8>, HeadError> {
+pub async fn read_head<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, HeadError> {
     let mut head: Vec<u8> = Vec::with_capacity(1024);
     loop {
         // Decide how much of the buffer belongs to the head, then release
@@ -143,7 +143,9 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(
 
 /// Case is handled by the caller; this is a plain byte-substring test.
 pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// First offset of `needle` in `haystack`.
@@ -151,9 +153,8 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.len() > haystack.len() {
         return None;
     }
-    (0..=haystack.len() - needle.len()).find(|index| {
-        &haystack[*index..*index + needle.len()] == needle
-    })
+    (0..=haystack.len() - needle.len())
+        .find(|index| &haystack[*index..*index + needle.len()] == needle)
 }
 
 pub enum HeadError {
@@ -194,9 +195,7 @@ pub fn parse_status_line(start: &str) -> Result<u16, String> {
 /// Read a chunked body, preserving the original framing bytes, so the bytes
 /// can be replayed to the other side unchanged. Incremental and capped:
 /// declared chunk sizes never drive allocation.
-pub async fn read_chunked<R: AsyncRead + Unpin>(
-    reader: &mut R,
-) -> Result<Vec<u8>, String> {
+pub async fn read_chunked<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
@@ -206,7 +205,9 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(
         let size_field = size_field.split(';').next().unwrap_or("").trim();
         let size = usize::from_str_radix(size_field, 16)
             .map_err(|_| format!("bad chunk size {:?}", size_field))?;
-        let total = size.checked_add(2).ok_or_else(|| "bad chunk size".to_string())?;
+        let total = size
+            .checked_add(2)
+            .ok_or_else(|| "bad chunk size".to_string())?;
         if out.len() + total > MAX_BODY {
             return Err("chunked body too large".to_string());
         }
@@ -234,10 +235,7 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(
 
 /// Relay a chunked body piece by piece as it arrives (no full buffering),
 /// preserving the original framing bytes.
-pub async fn stream_chunked<R, W>(
-    reader: &mut R,
-    writer: &mut W,
-) -> Result<(), String>
+pub async fn stream_chunked<R, W>(reader: &mut R, writer: &mut W) -> Result<(), String>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,

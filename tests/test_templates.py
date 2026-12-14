@@ -19,6 +19,7 @@ TEMPLATES = os.path.join(ROOT, 'src', 'opnsense', 'service', 'templates', 'OPNse
 PLUGIN = os.path.join(TEMPLATES, 'unifi_plugin_config.json')
 PROXY = os.path.join(TEMPLATES, 'unifi_proxy_config.json')
 MCP = os.path.join(TEMPLATES, 'unifi_frontend_mcp_config.json')
+NEWSYSLOG = os.path.join(TEMPLATES, 'newsyslog.conf')
 
 FULL_CONFIG = {
     'OPNsense': {
@@ -57,15 +58,35 @@ FULL_CONFIG = {
 }
 
 
+class _ConfigdHelpers(object):
+    """Minimal stand-in for the helpers configd injects into templates."""
+    def __init__(self, config):
+        self.config = config
+
+    def empty(self, path):
+        node = self.config
+        for part in path.split('.'):
+            if not isinstance(node, dict) or part not in node:
+                return True
+            node = node[part]
+        return str(node).strip().lower() in ('', '0', 'false', 'no', 'none')
+
+
 @unittest.skipIf(jinja2 is None, 'jinja2 is not installed')
 class TemplateTests(unittest.TestCase):
     def render(self, path, config, strict=False):
+        return json.loads(self.render_text(path, config, strict))
+
+    def render_text(self, path, config, strict=False):
+        """Render without parsing as JSON, with a configd-style `helpers`
+        global: helpers.empty('a.b.c') is true when the node is missing or
+        unset, exactly what configd feeds templates on the box."""
         loader = jinja2.FileSystemLoader(TEMPLATES)
         undefined = jinja2.StrictUndefined if strict else jinja2.Undefined
         env = jinja2.Environment(loader=loader, undefined=undefined,
                                  keep_trailing_newline=True)
-        text = env.get_template(os.path.basename(path)).render(**config)
-        return json.loads(text)
+        env.globals['helpers'] = _ConfigdHelpers(config)
+        return env.get_template(os.path.basename(path)).render(**config)
 
     def test_plugin_config_values(self):
         data = self.render(PLUGIN, FULL_CONFIG)
@@ -175,6 +196,22 @@ class TemplateTests(unittest.TestCase):
             self.render(PLUGIN, config, strict=True)
             self.render(PROXY, config, strict=True)
             self.render(MCP, config, strict=True)
+
+    def test_newsyslog_render(self):
+        """The rotation file must land with a .conf suffix and carry one
+        entry per enabled daemon log."""
+        config = {'OPNsense': {'UnifiFrontend': {
+            'console': {'enabled': '1'},
+            'mcp': {'enabled': '0'},
+        }}}
+        rendered = self.render_text(NEWSYSLOG, config)
+        self.assertIn('/var/log/unifi_frontend_proxy.log', rendered)
+        self.assertNotIn('unifi_frontend_mcp.log', rendered)
+        both = self.render_text(NEWSYSLOG, FULL_CONFIG)
+        self.assertIn('/var/log/unifi_frontend_proxy.log', both)
+        self.assertIn('/var/log/unifi_frontend_mcp.log', both)
+        self.assertIn('/var/run/unifi_frontend_proxy.pid', both)
+        self.assertIn('/var/run/unifi_frontend_mcp.pid', both)
 
     def test_proxy_config_feeds_the_daemon(self):
         """The rendered upstream must parse as an absolute http(s) URL."""

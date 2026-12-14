@@ -61,6 +61,9 @@ echo "== shell syntax"
 if command -v sh >/dev/null 2>&1; then
     sh -n src/usr/local/etc/rc.d/unifi_frontend_proxy || status=1
     sh -n src/usr/local/etc/rc.d/unifi_frontend_mcp || status=1
+    for script in scripts/*.sh; do
+        sh -n "$script" || status=1
+    done
     echo "ok"
 fi
 

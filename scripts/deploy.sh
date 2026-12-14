@@ -28,6 +28,21 @@ else
 fi
 chmod 0755 "$STAGED" 2>/dev/null || true
 
+echo "==> Stopping the console proxy if it is running (binary overwrite)..."
+WAS_RUNNING=$(ssh $SSH_OPTS "$HOST" /bin/sh <<'EOF'
+if [ -f /var/run/unifi_frontend_proxy.pid ] && kill -0 "$(cat /var/run/unifi_frontend_proxy.pid)" 2>/dev/null; then
+    echo yes
+else
+    echo no
+fi
+EOF
+)
+if [ "$WAS_RUNNING" = "yes" ]; then
+    ssh $SSH_OPTS "$HOST" /bin/sh <<'EOF'
+configctl unifi_frontend.proxy_stop >/dev/null 2>&1 || /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy stop --config /usr/local/etc/unifi-frontend/proxy.json --pidfile /var/run/unifi_frontend_proxy.pid >/dev/null 2>&1 || true
+EOF
+fi
+find "$REPO_ROOT/src" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 echo "==> Syncing plugin files to $HOST:/usr/local/ ..."
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -C "$REPO_ROOT/src" -cf - opnsense \
@@ -53,4 +68,7 @@ if [ -f /usr/local/etc/rc.configure_plugins ]; then
     /usr/local/etc/rc.configure_plugins POST_INSTALL
 fi
 EOF
+if [ "$WAS_RUNNING" = "yes" ] && ssh $SSH_OPTS "$HOST" "test -x /usr/local/sbin/configctl"; then
+    ssh $SSH_OPTS "$HOST" "configctl proxy_start >/dev/null 2>&1 || /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy start --config /usr/local/etc/unifi-frontend/proxy.json --pidfile /var/run/unifi_frontend_proxy.pid --logfile /var/log/unifi_frontend_proxy.log >/dev/null 2>&1 || true"
+fi
 echo "==> Deployed. Open Services -> UniFi Frontend."

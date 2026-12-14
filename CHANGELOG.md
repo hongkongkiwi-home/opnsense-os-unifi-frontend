@@ -2,7 +2,6 @@
 
 ## 1.0.2 - 2026-12-14
 
-Integration and hardening round after a full platform-conventions review,
 followed by closing the items previously noted as deliberately unchanged:
 
 - **Guest authorization minutes in the GUI:** the clients tab has an
@@ -28,7 +27,7 @@ followed by closing the items previously noted as deliberately unchanged:
   cannot cover those). Both the .pkg and the one-line installer ship it to
   `/usr/local/share/os-unifi-frontend/live-check.sh`.
 - **Package ABI no longer guessed:** `build-pkg.sh` picks the FreeBSD base
-  automatically when run on FreeBSD and defaults to `FreeBSD:14:amd64`
+  automatically when run on FreeBSD and defaults to `FreeBSD:15:amd64`
   (matching what `build-freebsd.sh` links against) elsewhere; override with
   `ABI=` for a different base.
 - **CI:** GitHub Actions runs the offline suites, the template renders

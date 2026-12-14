@@ -4,5 +4,4 @@ PLUGIN_COMMENT=		UniFi controller frontend: devices, clients, WLANs, networks, f
 PLUGIN_MAINTAINER=	andy@starship.nexus
 PLUGIN_TIER=		3
 PLUGIN_WWW=		https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend
-PLUGIN_DEVEL=		yes
 .include "../../Mk/plugins.mk"

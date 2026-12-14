@@ -25,6 +25,7 @@ rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
        /usr/local/opnsense/www/js/widgets/UniFiFrontend.js \
        /usr/local/opnsense/www/js/widgets/Metadata/UniFiFrontend.xml \
        /usr/local/etc/rc.d/unifi_frontend_proxy \
+       /usr/local/share/os-unifi-frontend/live-check.sh \
        /usr/local/etc/rc.d/unifi_frontend_mcp \
        /usr/local/etc/inc/plugins.inc.d/unifi_frontend.inc \
        /etc/newsyslog.conf.d/unifi-frontend \
@@ -32,6 +33,8 @@ rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
        /var/run/unifi_frontend_mcp.pid \
        /var/log/unifi_frontend_proxy.log \
        /var/log/unifi_frontend_mcp.log
+
+rmdir /usr/local/share/os-unifi-frontend 2>/dev/null || true
 
 echo "==> Removing config and state..."
 rm -rf /usr/local/etc/unifi-frontend /var/db/unifi-frontend

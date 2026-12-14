@@ -2,7 +2,7 @@
 name = "unifi-frontend-proxy"
 version = "1.0.0"
 edition = "2021"
-description = "TLS front door for the UniFi controller UI, used by the OPNsense os-unifi plugin"
+description = "TLS front door for the UniFi controller UI, used by the OPNsense os-unifi-frontend plugin"
 license = "BSD-2-Clause"
 
 [dependencies]

@@ -39,7 +39,8 @@ use OPNsense\UnifiFrontend\Client;
 class ResourcesController extends ApiControllerBase
 {
     protected static $deviceCommands = ['restart', 'locate-on', 'locate-off',
-        'upgrade', 'adopt', 'force-adopt', 'speedtest', 'speak', 'forget'];
+        'upgrade', 'adopt', 'force-adopt', 'speedtest', 'speak', 'forget',
+        'led-on', 'led-off', 'led-default'];
     protected static $clientCommands = ['block-sta', 'unblock-sta', 'kick-sta',
         'forget-sta', 'authorize-guest'];
 

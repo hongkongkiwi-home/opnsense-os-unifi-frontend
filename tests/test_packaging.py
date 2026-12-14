@@ -234,6 +234,18 @@ class WiringTests(unittest.TestCase):
             self.assertIn('api/unifi-frontend/*', patterns,
                           'widget endpoint %s is not covered by the ACL' % endpoint)
 
+    def test_uninstall_covers_installed_paths(self):
+        with open(os.path.join(ROOT, 'scripts', 'uninstall.sh')) as handle:
+            text = handle.read()
+        for needle in ('OPNsense/UnifiFrontend', 'actions_unifi_frontend.conf',
+                       'unifi-frontend-proxy', 'unifi_frontend_mcp.py',
+                       'rc.d/unifi_frontend_proxy', 'rc.d/unifi_frontend_mcp',
+                       'UniFiFrontend.js', 'unifi_frontend.inc',
+                       'newsyslog.conf.d/unifi-frontend',
+                       '/usr/local/etc/unifi-frontend', '/var/db/unifi-frontend'):
+            self.assertIn(needle, text,
+                          'uninstall.sh does not remove %s' % needle)
+
     def test_php_files_are_present(self):
         for name in ('IndexController.php', 'Api/SettingsController.php',
                      'Api/ResourcesController.php', 'Api/ConsoleController.php',

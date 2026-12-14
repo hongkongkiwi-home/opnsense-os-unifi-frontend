@@ -62,7 +62,8 @@ pub fn server_name(host: &str) -> Result<ServerName<'static>, String> {
 }
 
 fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>, String> {
-    let file = std::fs::File::open(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
     let mut reader = std::io::BufReader::new(file);
     rustls_pemfile::certs(&mut reader)
         .collect::<Result<Vec<_>, _>>()
@@ -70,7 +71,8 @@ fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>, String> {
 }
 
 fn load_key(path: &str) -> Result<PrivateKeyDer<'static>, String> {
-    let file = std::fs::File::open(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("cannot read {}: {}", path, error))?;
     let mut reader = std::io::BufReader::new(file);
     rustls_pemfile::private_key(&mut reader)
         .map_err(|error| format!("{} is not a valid PEM key: {}", path, error))?

@@ -243,9 +243,12 @@ class CliTests(ControllerTestCase):
         self.assertTrue(payload['ok'])
         self.assertEqual(payload['data'][0]['name'], 'ap-1')
 
-    def test_failure_is_json_and_nonzero(self):
+    def test_failure_is_json_and_exit_zero(self):
+        # configd script_output actions swallow stdout when the command
+        # exits nonzero, so every failure must answer with an envelope on
+        # stdout and a zero exit; the envelope's ok:false carries the error.
         result = self.run_cli('list', 'nope')
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 0)
         payload = json.loads(result.stdout)
         self.assertFalse(payload['ok'])
         self.assertIn('unknown resource', payload['error'])

@@ -176,6 +176,13 @@ class McpController extends ApiControllerBase
         if ($host === '') {
             return sprintf('http://127.0.0.1:%d/mcp', $port);
         }
+        // HTTP_HOST may carry the WebGUI port; strip it or the rendered
+        // URL ends up with two ports (host:8443:8201).
+        if (strpos($host, '[') === 0) {
+            $host = substr($host, 0, strpos($host, ']') + 1);
+        } elseif (strpos($host, ':') !== false) {
+            $host = substr($host, 0, strpos($host, ':'));
+        }
         return sprintf('http://%s:%d/mcp', $host, $port);
     }
 }

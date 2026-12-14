@@ -41,7 +41,6 @@ impl ProxyConfig {
     pub fn load(path: &str) -> Result<ProxyConfig, String> {
         let raw = std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read {}: {}", path, error))?;
-        serde_json::from_str(&raw)
-            .map_err(|error| format!("{} is not valid JSON: {}", path, error))
+        serde_json::from_str(&raw).map_err(|error| format!("{} is not valid JSON: {}", path, error))
     }
 }

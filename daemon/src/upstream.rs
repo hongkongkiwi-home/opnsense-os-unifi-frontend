@@ -24,7 +24,10 @@ impl Upstream {
             return Err("upstream URL must not contain a query or fragment".to_string());
         }
         let (authority, path) = match rest.find('/') {
-            Some(index) => (&rest[..index], rest[index..].trim_end_matches('/').to_string()),
+            Some(index) => (
+                &rest[..index],
+                rest[index..].trim_end_matches('/').to_string(),
+            ),
             None => (rest, String::new()),
         };
         if authority.is_empty() || authority.contains('@') {

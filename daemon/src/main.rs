@@ -16,7 +16,7 @@ mod tls;
 mod upstream;
 
 use config::ProxyConfig;
-use daemonize::{read_pid, process_alive};
+use daemonize::{process_alive, read_pid};
 use serde_json::json;
 use std::time::Duration;
 use tokio::signal::unix::{signal, SignalKind};
@@ -217,8 +217,7 @@ fn cmd_start(cli: &Cli) -> i32 {
     if let Some(port) = cli.port {
         config.port = port;
     }
-    let mut prepared: Option<(std::sync::Arc<proxy::ProxyServer>, std::net::TcpListener)> =
-        None;
+    let mut prepared: Option<(std::sync::Arc<proxy::ProxyServer>, std::net::TcpListener)> = None;
     let mut validate = || -> Result<(), String> {
         let server = proxy::ProxyServer::new(&config)?;
         let listener = server.bind(&config.listen, config.port)?;
@@ -285,24 +284,16 @@ fn cmd_stop(cli: &Cli) -> i32 {
         return 1;
     }
     let _ = std::fs::remove_file(&cli.pidfile);
-    envelope_ok(json_map(&[
-        ("stopped", json!(true)),
-        ("pid", json!(pid)),
-    ]));
+    envelope_ok(json_map(&[("stopped", json!(true)), ("pid", json!(pid))]));
     0
 }
 
 fn cmd_status(cli: &Cli) -> i32 {
-    let running = read_pid(&cli.pidfile)
-        .map(process_alive)
-        .unwrap_or(false);
+    let running = read_pid(&cli.pidfile).map(process_alive).unwrap_or(false);
     let pid = read_pid(&cli.pidfile).filter(|pid| running && process_alive(*pid));
     let config = ProxyConfig::load(&cli.config).ok();
     envelope_ok(json_map(&[
-        (
-            "running",
-            json!(running && pid.is_some()),
-        ),
+        ("running", json!(running && pid.is_some())),
         ("pid", json!(pid)),
         (
             "listen",

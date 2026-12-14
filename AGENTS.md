@@ -39,13 +39,15 @@ name: `os-unifi-frontend`. Menu: Services → UniFi Frontend
 - **PHP layer (`src/opnsense/mvc/app/…/UnifiFrontend/`):** model
   (`UnifiFrontend.xml`, mount `//OPNsense/UnifiFrontend`), ACL
   (`ui/unifi-frontend/*`, `api/unifi-frontend/*`), menu, `Client.php`
-  configd bridge (service `unifi_frontend.<action>`), API controllers
+  configd bridge (service `unifi_frontend <action>`), API controllers
   (Resources = generic CRUD, Settings, Console lifecycle, MCP lifecycle),
   Volt page, and the dashboard widget
   (`src/opnsense/www/js/widgets/UniFiFrontend.js` + Metadata XML; endpoints
   must stay covered by the ACL — packaging tests enforce this).
 - **configd (`src/opnsense/service/conf/actions.d/actions_unifi_frontend.conf`):**
-  actions called as `unifi_frontend.<action>`; placeholders `%s` are
+  actions addressed as `unifi_frontend <action>` (space-separated:
+  configd shlex-splits the socket message and matches topic + section
+  tokens; a dotted token matches nothing); placeholders `%s` are
   spliced into a shell line, so PHP validates every argument
   (`Client::isResourceName` / `isIdentifier`) before calling.
 - **Service registration (`src/usr/local/etc/inc/plugins.inc.d/unifi_frontend.inc`):**
@@ -96,6 +98,6 @@ python3 tests/test_unifi_api.py            # suites also run standalone
   suites are offline (fake controller + fake TLS upstream). The WebGUI
   certificate export is verified against upstream
   (`src/www/system_advanced_admin.php` reads the same
-  `system.webgui.ssl-certref` field); the configd dotted action names are
+  `system.webgui.ssl-certref` field); the configd action wire form is
   the remaining guess and `scripts/live-check.sh` verifies them, the
   reads and the TLS handshake in one command on the box.

@@ -31,7 +31,7 @@ namespace OPNsense\UnifiFrontend;
 use OPNsense\Core\Backend;
 
 /**
- * Bridge to the configd actions declared in actions_unifi.conf.
+ * Bridge to the configd actions declared in actions_unifi_frontend.conf.
  *
  * All controller code goes through here: PHP never runs the helper scripts
  * directly, and arguments are validated before they reach configd because the
@@ -74,7 +74,10 @@ class Client
                 return ['ok' => false, 'error' => 'invalid argument'];
             }
         }
-        $command = 'unifi_frontend.' . $action;
+        // configd's wire protocol is space-separated (topic + section),
+        // matching actions_unifi_frontend.conf: the message is shlex-split
+        // and matched token-wise. A dotted token matches nothing.
+        $command = 'unifi_frontend ' . $action;
         if (!empty($params)) {
             $command .= ' ' . implode(' ', $params);
         }

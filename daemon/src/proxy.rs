@@ -7,8 +7,8 @@ use crate::config::ProxyConfig;
 use crate::daemonize::epoch;
 use crate::http::{
     build_head, header_get, normalize_target, parse_head, parse_status_line, read_chunked,
-    read_head, split_request_line, HeadError, Headers, DROP_RESPONSE_HEADERS, HOP_BY_HOP,
-    HEALTH_PATH,
+    read_head, split_request_line, HeadError, Headers, DROP_RESPONSE_HEADERS, HEALTH_PATH,
+    HOP_BY_HOP,
 };
 use crate::rewrite::{sanitize_set_cookie, strip_frame_ancestors};
 use crate::tls;
@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use crate::http::{MAX_BODY, stream_chunked};
+use crate::http::{stream_chunked, MAX_BODY};
 
 /// Any side of a connection, TLS or plain.
 pub trait StreamIo: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -71,7 +71,9 @@ impl ProxyServer {
         if !entries.is_empty() && cidrs.is_empty() {
             // The allowlist is the only access control here: a typo must
             // not silently disable it (fail closed).
-            return Err("allow_cidrs entries are all invalid; fix them in the plugin settings".to_string());
+            return Err(
+                "allow_cidrs entries are all invalid; fix them in the plugin settings".to_string(),
+            );
         }
         Ok(ProxyServer {
             upstream,
@@ -153,11 +155,8 @@ impl ProxyServer {
     }
 
     async fn serve(&self, client: &mut Client) -> Result<(), Fail> {
-        let raw = match tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            read_head(client),
-        )
-        .await
+        let raw = match tokio::time::timeout(std::time::Duration::from_secs(30), read_head(client))
+            .await
         {
             Ok(Ok(raw)) => raw,
             Ok(Err(HeadError::TooLarge)) => {
@@ -166,8 +165,7 @@ impl ProxyServer {
             Ok(Err(_)) => return Err(Fail::Silent),
             Err(_) => return Err(Fail::Silent), // head read timed out
         };
-        let (start, headers) =
-            parse_head(&raw).map_err(|message| Fail::Http(400, message))?;
+        let (start, headers) = parse_head(&raw).map_err(|message| Fail::Http(400, message))?;
         let (method, raw_target, version) =
             split_request_line(&start).map_err(|message| Fail::Http(400, message))?;
 
@@ -177,9 +175,7 @@ impl ProxyServer {
 
         let target = normalize_target(&raw_target);
         let expects_continue = header_get(&headers, "expect")
-            .map(|value| {
-                crate::http::contains_bytes(value, b"100-continue")
-            })
+            .map(|value| crate::http::contains_bytes(value, b"100-continue"))
             .unwrap_or(false);
         if expects_continue {
             client
@@ -225,8 +221,8 @@ impl ProxyServer {
             if lowered == b"expect" {
                 continue; // already answered locally
             }
-            let keep_for_upgrade = wants_upgrade
-                && (lowered == b"upgrade" || lowered == b"connection");
+            let keep_for_upgrade =
+                wants_upgrade && (lowered == b"upgrade" || lowered == b"connection");
             if !keep_for_upgrade && HOP_BY_HOP.contains(&lowered.as_slice()) {
                 continue;
             }
@@ -315,9 +311,7 @@ impl ProxyServer {
     ) -> Result<(String, Headers, u16), Fail> {
         let deadline = std::time::Duration::from_secs(60);
         loop {
-            let response_raw = match tokio::time::timeout(deadline, read_head(upstream))
-                .await
-            {
+            let response_raw = match tokio::time::timeout(deadline, read_head(upstream)).await {
                 Ok(Ok(raw)) => raw,
                 Ok(Err(HeadError::TooLarge)) => {
                     return Err(Fail::Http(
@@ -332,16 +326,13 @@ impl ProxyServer {
                     ));
                 }
                 Err(_) => {
-                    return Err(Fail::Http(
-                        504,
-                        "controller response timed out".to_string(),
-                    ));
+                    return Err(Fail::Http(504, "controller response timed out".to_string()));
                 }
             };
             let (status_line, response_headers) =
                 parse_head(&response_raw).map_err(|message| Fail::Http(502, message))?;
-            let status = parse_status_line(&status_line)
-                .map_err(|message| Fail::Http(502, message))?;
+            let status =
+                parse_status_line(&status_line).map_err(|message| Fail::Http(502, message))?;
             if status < 200 && status != 101 {
                 // Interim response (100 Continue and friends); the real one
                 // follows. 101 is final — it switches protocols.
@@ -393,9 +384,7 @@ impl ProxyServer {
             )
             .await
             .map_err(|_| Fail::Http(502, "controller TLS handshake timed out".to_string()))?
-            .map_err(|error| {
-                Fail::Http(502, format!("controller TLS failed: {}", error))
-            })?;
+            .map_err(|error| Fail::Http(502, format!("controller TLS failed: {}", error)))?;
             Ok(BufReader::new(Box::new(stream) as Stream))
         } else {
             Ok(BufReader::new(Box::new(tcp) as Stream))
@@ -505,7 +494,10 @@ async fn read_request_body(reader: &mut Client, headers: &Headers) -> Result<Vec
             .ok()
             .and_then(|text| text.trim().parse().ok())
             .ok_or_else(|| {
-                Fail::Http(502, format!("bad content-length {:?}", String::from_utf8_lossy(length)))
+                Fail::Http(
+                    502,
+                    format!("bad content-length {:?}", String::from_utf8_lossy(length)),
+                )
             })?;
         if parsed > MAX_BODY {
             return Err(Fail::Http(413, "request body too large".to_string()));

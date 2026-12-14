@@ -1,11 +1,11 @@
 #!/bin/sh
 
-# PROVIDE: unifi_proxy
+# PROVIDE: unifi_frontend_proxy
 # REQUIRE: NETWORKING
 # KEYWORD: shutdown
 
 #
-# Console proxy for the os-unifi plugin. The plugin starts and stops it from
+# Console proxy for the os-unifi-frontend plugin. The plugin starts and stops it from
 # the UniFi page; enable it at boot with:
 #
 #   sysrc unifi_frontend_proxy_enable=YES

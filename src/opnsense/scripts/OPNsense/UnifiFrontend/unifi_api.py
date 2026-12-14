@@ -116,7 +116,9 @@ RESOURCES = {
         'readonly': True,
         'columns': [_col('name', 'Name'), _col('model', 'Model'),
                     _col('ip', 'IP'), _col('mac', 'MAC'),
-                    _col('state', 'State', 'status'), _col('uptime', 'Uptime', 'uptime'),
+                    _col('state', 'State', 'status'),
+                    _col('led_override', 'LED', 'led'),
+                    _col('uptime', 'Uptime', 'uptime'),
                     _col('version', 'Firmware')],
     },
     'clients': {
@@ -284,9 +286,13 @@ RESOURCES = {
     },
 }
 
-# Device and client commands, used by the action buttons in the UI.
+# Device and client commands, used by the action buttons in the UI. The
+# led-* commands are handled separately: the status LED is an override field
+# on the device document (PUT rest/device), not a cmd/devmgr command.
+LED_COMMANDS = {'led-on': 'on', 'led-off': 'off', 'led-default': 'default'}
 DEVICE_COMMANDS = ('restart', 'locate-on', 'locate-off', 'upgrade', 'adopt',
                    'force-adopt', 'speedtest', 'speak', 'forget')
+DEVICE_COMMANDS += tuple(LED_COMMANDS)
 CLIENT_COMMANDS = ('block-sta', 'unblock-sta', 'kick-sta', 'forget-sta',
                    'authorize-guest')
 MAC_RE = re.compile(r'^[A-Fa-f0-9]{2}(:[A-Fa-f0-9]{2}){5}$')
@@ -831,6 +837,8 @@ class UnifiClient(object):
         resource = self.resource(name)
         if resource.get('readonly'):
             raise UnifiError('%s is read-only' % name)
+        if resource.get('singleton'):
+            raise UnifiError('%s is a singleton object and cannot be deleted' % name)
         return self.call('DELETE', self._resource_path(name) + '/'
                          + urllib.parse.quote(identifier, safe=''))
 
@@ -842,12 +850,33 @@ class UnifiClient(object):
                 'settings' % what)
 
     def device_command(self, device_id, action):
+        if action in LED_COMMANDS:
+            # The status LED override is a field on the device document, so
+            # it goes to the REST store like resource_set, keyed on _id.
+            self._require_classic('LED control')
+            device_id = self._device_document_id(device_id)
+            return self.call('PUT', 's/{site}/rest/device/'
+                             + urllib.parse.quote(device_id, safe=''),
+                             {'led_override': LED_COMMANDS[action]})
         if action not in DEVICE_COMMANDS:
             raise UnifiError('unknown device action %r' % action)
         self._require_classic('device commands')
         mac = self._device_mac(device_id)
         return self.call('POST', 's/{site}/cmd/devmgr',
                          {'cmd': action, 'mac': mac})
+
+    def _device_document_id(self, device_id):
+        """The REST device store keys on the 24-hex _id. MAC-shaped
+        identifiers resolve through the device list, mirroring
+        _device_mac."""
+        if not MAC_RE.match(device_id):
+            return device_id
+        for device in self.resource_list('devices'):
+            if device.get('mac') == device_id:
+                if not device.get('_id'):
+                    break
+                return device['_id']
+        raise UnifiError('no device found for identifier %r' % device_id)
 
     def _device_mac(self, device_id):
         """cmd/devmgr keys on the device MAC. Row identifiers from the UI
@@ -1013,9 +1042,19 @@ def main(argv=None):
         sys.stdout.write('\n')
         return 0
     except UnifiError as exc:
+        # Exit zero even on errors: configd script_output actions swallow
+        # stdout on a nonzero exit, which would turn every actionable error
+        # envelope into a bare "Execute error" at the PHP layer.
         json.dump({'ok': False, 'error': str(exc), 'status': exc.status}, sys.stdout)
         sys.stdout.write('\n')
-        return 1
+        return 0
+    except Exception as exc:  # unexpected: still answer with an envelope
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        json.dump({'ok': False, 'error': 'unexpected failure: %s' % exc,
+                   'status': None}, sys.stdout)
+        sys.stdout.write('\n')
+        return 0
     except KeyboardInterrupt:
         return 130
 
