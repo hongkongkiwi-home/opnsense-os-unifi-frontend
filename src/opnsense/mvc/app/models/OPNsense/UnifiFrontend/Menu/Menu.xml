@@ -1,5 +1,11 @@
 <menu>
     <Services>
-        <UnifiFrontend order="95" VisibleName="UniFi Frontend" url="/ui/unifi-frontend/" cssClass="fa fa-wifi fa-fw"/>
+        <UnifiFrontend order="95" VisibleName="UniFi Frontend" url="/ui/unifi-frontend/" cssClass="fa fa-wifi fa-fw">
+            <Clients order="10" VisibleName="Clients" url="/ui/unifi-frontend/clients/" cssClass="fa fa-laptop fa-fw"/>
+            <Wifi order="20" VisibleName="WiFi" url="/ui/unifi-frontend/wifi/" cssClass="fa fa-wifi fa-fw"/>
+            <Networks order="30" VisibleName="Networks" url="/ui/unifi-frontend/networks/" cssClass="fa fa-sitemap fa-fw"/>
+            <Devices order="40" VisibleName="Devices" url="/ui/unifi-frontend/devices/" cssClass="fa fa-hdd-o fa-fw"/>
+            <Events order="50" VisibleName="Events" url="/ui/unifi-frontend/events/" cssClass="fa fa-bell fa-fw"/>
+        </UnifiFrontend>
     </Services>
 </menu>

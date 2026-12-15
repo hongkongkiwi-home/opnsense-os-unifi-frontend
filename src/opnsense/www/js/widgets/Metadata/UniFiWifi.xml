@@ -1,0 +1,21 @@
+<metadata>
+    <unifiwifi>
+        <filename>UniFiWifi.js</filename>
+        <link>/ui/unifi-frontend/wifi/</link>
+        <endpoints>
+            <endpoint>/api/unifi-frontend/resources/search/wlans</endpoint>
+            <endpoint>/api/unifi-frontend/resources/search/clients</endpoint>
+        </endpoints>
+        <translations>
+            <title>UniFi WiFi</title>
+            <loading>Loading...</loading>
+            <no_wlans>No WLANs</no_wlans>
+            <ssid>SSID</ssid>
+            <band>Band</band>
+            <security>Security</security>
+            <clients>Clients</clients>
+            <enabled>Enabled</enabled>
+            <disabled>Disabled</disabled>
+        </translations>
+    </unifiwifi>
+</metadata>

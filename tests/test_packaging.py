@@ -17,9 +17,11 @@ UNIFI = os.path.join(SRC, 'mvc', 'app', 'models', 'OPNsense', 'UnifiFrontend')
 CONTROLLERS = os.path.join(SRC, 'mvc', 'app', 'controllers', 'OPNsense', 'UnifiFrontend')
 ACTIONS = os.path.join(SRC, 'service', 'conf', 'actions.d', 'actions_unifi_frontend.conf')
 TEMPLATE_DIR = os.path.join(SRC, 'service', 'templates', 'OPNsense', 'UnifiFrontend')
-VIEW = os.path.join(SRC, 'mvc', 'app', 'views', 'OPNsense', 'UnifiFrontend', 'index.volt')
-WIDGET_JS = os.path.join(SRC, 'www', 'js', 'widgets', 'UniFiFrontend.js')
-WIDGET_META = os.path.join(SRC, 'www', 'js', 'widgets', 'Metadata', 'UniFiFrontend.xml')
+VIEWS_DIR = os.path.join(SRC, 'mvc', 'app', 'views', 'OPNsense', 'UnifiFrontend')
+VIEW = os.path.join(VIEWS_DIR, 'index.volt')
+COLLECTION = os.path.join(VIEWS_DIR, 'partials', 'collection.volt')
+WIDGET_DIR = os.path.join(SRC, 'www', 'js', 'widgets')
+WIDGET_META_DIR = os.path.join(WIDGET_DIR, 'Metadata')
 LIBRARY = os.path.join(SRC, 'mvc', 'app', 'library', 'OPNsense', 'UnifiFrontend', 'Client.php')
 
 # command path -> expected number of %s placeholders
@@ -51,6 +53,15 @@ def parse_actions():
             key, value = line.split(':', 1)
             sections[current][key.strip()] = value.strip()
     return sections
+
+
+def view_files():
+    found = []
+    for base, _dirs, names in os.walk(VIEWS_DIR):
+        for name in names:
+            if name.endswith('.volt'):
+                found.append(os.path.join(base, name))
+    return sorted(found)
 
 
 def unifi_actions():
@@ -102,9 +113,7 @@ class ActionTests(unittest.TestCase):
         # must send minutes for authorize-guest and the helper must accept
         # the optional third argument.
         self.assertEqual(self.actions['client']['parameters'].count('%s'), 3)
-        with open(os.path.join(os.path.dirname(__file__),
-                               '..', 'src', 'opnsense', 'mvc', 'app', 'views',
-                               'OPNsense', 'UnifiFrontend', 'index.volt')) as handle:
+        with open(COLLECTION) as handle:
             volt = handle.read()
         self.assertIn('authorize-guest', volt)
         self.assertIn('payload.minutes', volt)
@@ -126,6 +135,22 @@ class XmlTests(unittest.TestCase):
         url = node.get('url')
         self.assertEqual(url, '/ui/unifi-frontend/')
         self.assertIsNotNone(node.get('VisibleName'))
+        # The area pages are menu children; each must resolve to a controller
+        # action and a view, or the entry would 404.
+        children = list(node)
+        self.assertTrue(children)
+        for child in children:
+            slug = child.get('url', '').strip('/').split('/')[-1]
+            self.assertTrue(slug, child.tag)
+            self.assertTrue(child.get('url', '').startswith('/ui/unifi-frontend/'), child.tag)
+            self.assertIsNotNone(child.get('VisibleName'))
+            name = slug.capitalize()
+            controller = os.path.join(CONTROLLERS, name + 'Controller.php')
+            self.assertTrue(os.path.isfile(controller), controller)
+            with open(controller) as handle:
+                self.assertIn('indexAction', handle.read())
+            view = os.path.join(VIEWS_DIR, name, 'index.volt')
+            self.assertTrue(os.path.isfile(view), view)
 
     def test_acl_covers_pages_and_api(self):
         tree = ET.parse(os.path.join(UNIFI, 'ACL', 'ACL.xml'))
@@ -237,12 +262,14 @@ class ServiceRegistrationTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_every_api_url_in_the_view_has_a_controller_action(self):
-        with open(VIEW) as handle:
-            view = handle.read()
         # settings/get comes from ApiMutableModelControllerBase, not the plugin.
         inherited = {('settings', 'get')}
-        # OPNsense actions may be camelCase in the URL (portOverrideAction).
-        endpoints = set(re.findall(r"/api/unifi-frontend/([a-z]+)/([A-Za-z]+)", view)) - inherited
+        endpoints = set()
+        for path in view_files():
+            with open(path) as handle:
+                # OPNsense actions may be camelCase in the URL (portOverrideAction).
+                endpoints |= set(re.findall(r"/api/unifi-frontend/([a-z]+)/([A-Za-z]+)", handle.read()))
+        endpoints -= inherited
         self.assertTrue(endpoints)
         for controller, action in sorted(endpoints):
             path = os.path.join(CONTROLLERS, 'Api', controller.capitalize() + 'Controller.php')
@@ -253,22 +280,53 @@ class WiringTests(unittest.TestCase):
                           '/api/unifi-frontend/%s/%s has no matching action' % (controller, action))
 
     def test_widget_files_exist_and_are_wired(self):
-        self.assertTrue(os.path.isfile(WIDGET_JS), 'widget JS missing')
-        self.assertTrue(os.path.isfile(WIDGET_META), 'widget metadata missing')
-        tree = ET.parse(WIDGET_META)
-        root = tree.getroot()
-        node = root.find('unififrontend')
-        self.assertIsNotNone(node)
-        self.assertEqual(node.findtext('filename'), 'UniFiFrontend.js')
-        self.assertEqual(node.findtext('link'), '/ui/unifi-frontend/')
         acl = ET.parse(os.path.join(UNIFI, 'ACL', 'ACL.xml')).getroot()
         patterns = {pattern.text for pattern in acl.iter('pattern')}
-        endpoints = {endpoint.text for endpoint in node.iter('endpoint')}
-        self.assertTrue(endpoints)
-        for endpoint in endpoints:
-            self.assertTrue(endpoint.startswith('/api/unifi-frontend/'), endpoint)
-            self.assertIn('api/unifi-frontend/*', patterns,
-                          'widget endpoint %s is not covered by the ACL' % endpoint)
+        meta_files = sorted(os.path.join(WIDGET_META_DIR, name)
+                            for name in os.listdir(WIDGET_META_DIR)
+                            if name.endswith('.xml'))
+        self.assertTrue(meta_files, 'no widget metadata')
+        seen = set()
+        for path in meta_files:
+            widgets = list(ET.parse(path).getroot())
+            self.assertTrue(widgets, path)
+            for node in widgets:
+                filename = node.findtext('filename')
+                self.assertTrue(os.path.isfile(os.path.join(WIDGET_DIR, filename)),
+                                '%s: widget JS missing' % filename)
+                self.assertTrue(node.findtext('link', '').startswith('/ui/unifi-frontend/'),
+                                filename)
+                endpoints = {endpoint.text for endpoint in node.iter('endpoint')}
+                self.assertTrue(endpoints, filename)
+                for endpoint in endpoints:
+                    self.assertTrue(endpoint.startswith('/api/unifi-frontend/'), endpoint)
+                    self.assertIn('api/unifi-frontend/*', patterns,
+                                  'widget endpoint %s is not covered by the ACL' % endpoint)
+                    match = re.match(r'/api/unifi-frontend/([a-z]+)/([A-Za-z]+)', endpoint)
+                    self.assertIsNotNone(match, endpoint)
+                    controller = os.path.join(
+                        CONTROLLERS, 'Api', match.group(1).capitalize() + 'Controller.php')
+                    self.assertTrue(os.path.isfile(controller), controller)
+                    with open(controller) as handle:
+                        self.assertIn(match.group(2) + 'Action', handle.read(),
+                                      '%s has no action for %s' % (controller, endpoint))
+                seen.add(filename)
+        for expected in ('UniFiFrontend.js', 'UniFiClients.js', 'UniFiWifi.js'):
+            self.assertIn(expected, seen)
+
+    def test_manifest_deinstall_removes_rendered_files(self):
+        """Nothing re-renders templates on deinstall (rc.configure_plugins only
+        flushes caches), so the package manifest must delete what the templates
+        wrote or the leftovers outlive the plugin."""
+        with open(os.path.join(ROOT, 'scripts', 'build-pkg.sh')) as handle:
+            lines = [line for line in handle.read().splitlines()
+                     if line.strip().startswith('post-deinstall:')]
+        self.assertEqual(len(lines), 1)
+        for needle in ('/etc/newsyslog.conf.d/unifi-frontend.conf',
+                       '/etc/rc.conf.d/unifi_frontend_proxy',
+                       '/etc/rc.conf.d/unifi_frontend_mcp',
+                       '/usr/local/etc/unifi-frontend', '/var/db/unifi-frontend'):
+            self.assertIn(needle, lines[0], needle)
 
     def test_uninstall_covers_installed_paths(self):
         with open(os.path.join(ROOT, 'scripts', 'uninstall.sh')) as handle:
@@ -277,14 +335,19 @@ class WiringTests(unittest.TestCase):
                        'unifi-frontend-proxy', 'unifi-frontend-api',
                        'unifi-frontend-mcp',
                        'rc.d/unifi_frontend_proxy', 'rc.d/unifi_frontend_mcp',
-                       'UniFiFrontend.js', 'unifi_frontend.inc',
+                       'UniFiFrontend.js', 'UniFiClients.js', 'UniFiWifi.js',
+                       'Metadata/UniFiClients.xml', 'Metadata/UniFiWifi.xml',
+                       'unifi_frontend.inc',
                        'newsyslog.conf.d/unifi-frontend.conf',
                        '/usr/local/etc/unifi-frontend', '/var/db/unifi-frontend'):
             self.assertIn(needle, text,
                           'uninstall.sh does not remove %s' % needle)
 
     def test_php_files_are_present(self):
-        for name in ('IndexController.php', 'Api/SettingsController.php',
+        for name in ('IndexController.php', 'ClientsController.php',
+                     'WifiController.php', 'NetworksController.php',
+                     'DevicesController.php', 'EventsController.php',
+                     'Api/SettingsController.php',
                      'Api/ResourcesController.php', 'Api/ConsoleController.php',
                      'Api/McpController.php'):
             self.assertTrue(os.path.isfile(os.path.join(CONTROLLERS, name)), name)

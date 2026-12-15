@@ -52,11 +52,13 @@ for suite in tests/test_unifi_api.py tests/test_unifi_frontend_proxy.py tests/te
 done
 echo "== widget script"
 if command -v node >/dev/null 2>&1; then
-    if node --input-type=module --check < src/opnsense/www/js/widgets/UniFiFrontend.js; then
-        echo "ok"
-    else
-        status=1
-    fi
+    for widget in src/opnsense/www/js/widgets/*.js; do
+        if node --input-type=module --check < "$widget"; then
+            echo "ok $widget"
+        else
+            status=1
+        fi
+    done
 else
     echo "skipped: node not installed"
 fi

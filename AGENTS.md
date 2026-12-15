@@ -64,9 +64,19 @@ name: `os-unifi-frontend`. Menu: Services → UniFi Frontend
   (`ui/unifi-frontend/*`, `api/unifi-frontend/*`), menu, `Client.php`
   configd bridge (service `unifi_frontend <action>`), API controllers
   (Resources = generic CRUD, Settings, Console lifecycle, MCP lifecycle),
-  Volt page, and the dashboard widget
-  (`src/opnsense/www/js/widgets/UniFiFrontend.js` + Metadata XML; endpoints
-  must stay covered by the ACL — packaging tests enforce this).
+  Volt page, and the dashboard widgets
+  (`src/opnsense/www/js/widgets/UniFi{Frontend,Clients,Wifi}.js` + Metadata
+  XML; endpoints must stay covered by the ACL — packaging tests enforce this).
+- **Area pages share one object browser:** the grid, row actions, editor and
+  port-override modal live once in
+  `views/OPNsense/UnifiFrontend/partials/collection.volt`, parameterised by
+  `resources` (comma-separated registry names; empty = every type) and
+  `autoload`. The main page mounts it in the Objects tab (loads on tab show
+  through `$('#unifi-collection').data('load')()`); `Clients`, `Wifi`,
+  `Networks`, `Devices` and `Events` controllers mount it for one resource
+  and are menu children of `Services → UniFi Frontend`. Never copy the grid
+  into another view — `test_view.py` enforces the single mount. Widgets are
+  read-only by design; writes stay on the pages.
 - **configd (`src/opnsense/service/conf/actions.d/actions_unifi_frontend.conf`):**
   actions addressed as `unifi_frontend <action>` (space-separated:
   configd shlex-splits the socket message and matches topic + section
@@ -88,9 +98,15 @@ name: `os-unifi-frontend`. Menu: Services → UniFi Frontend
   settings sync rides on `unifi_frontend_xmlrpc_sync()` in
   `unifi_frontend.inc` — section `OPNsense.UnifiFrontend`, services named
   as in `unifi_frontend_services()`.
-- **The dashboard widget uses the BaseWidget helpers** (`ajaxCall`,
+- **The dashboard widgets use the BaseWidget helpers** (`ajaxCall`,
   `dataChanged`, `translations` from the Metadata XML); strings a user
   sees belong in the Metadata `<translations>` block, not hardcoded in JS.
+- **Uninstall leaves nothing rendered behind:** core does not re-render
+  templates on deinstall (`rc.configure_plugins` only flushes caches) and no
+  official plugin removes its model node from `config.xml` — that inert node
+  is expected and restores settings on reinstall. Anything a template writes
+  outside the plist must be deleted by the manifest's `post-deinstall`
+  (`test_packaging.py` enforces the newsyslog and `rc.conf.d` entries).
 
 ## Commands
 ```sh

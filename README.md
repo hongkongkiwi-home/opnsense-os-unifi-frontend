@@ -36,7 +36,7 @@ Three replaceable pieces, all driven by one resource registry:
    is the single source of truth: the UI, configd actions and the MCP server
    all derive from it.
 2. **The OPNsense plugin (`src/`)** — MVC model, forms, ACL, menu, generic
-   CRUD API controllers, configd actions, Volt page and a dashboard widget.
+   CRUD API controllers, configd actions, Volt pages and dashboard widgets.
 3. **Rust daemons (`unifi-frontend-proxy` and `unifi-frontend-mcp`)** — a
    tokio + rustls TLS proxy daemon that re-serves the controller UI on a
    second port so the real console can be framed inside an OPNsense tab, plus
@@ -189,6 +189,20 @@ The **UniFi Frontend** widget shows controller reachability, the active
 authentication mode, adopted device / client / AP / switch counts, and the
 running state of the console proxy and MCP server. It polls only plugin API
 endpoints covered by the plugin ACL (`api/unifi-frontend/*`).
+
+Two more read-only widgets ship with it. **UniFi Clients** lists the clients
+the controller currently sees (name, IP, SSID, access point, signal, wired,
+blocked).
+**UniFi WiFi** lists the WLANs with band, security, enabled state and the
+number of clients on each SSID; WLANs need the classic API, so in API-key
+mode this widget shows the helper's message instead. Widgets never write:
+block, kick and edit stay on the plugin pages.
+
+Under **Services → UniFi Frontend** the menu also has dedicated pages for
+**Clients**, **WiFi**, **Networks**, **Devices** and **Events** (events and
+alerts). Each one is the same registry-driven table as the main page's
+Objects tab, mounted for a single resource, so a new registry entry appears
+everywhere at once.
 
 Both daemons also appear on the **Services page** and the core dashboard
 **Services widget** (via `/usr/local/etc/inc/plugins.inc.d/unifi_frontend.inc`),

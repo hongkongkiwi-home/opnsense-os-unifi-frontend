@@ -25,7 +25,11 @@ rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
        /usr/local/opnsense/service/conf/actions.d/actions_unifi_frontend.conf \
        /usr/local/opnsense/service/templates/OPNsense/UnifiFrontend \
        /usr/local/opnsense/www/js/widgets/UniFiFrontend.js \
+       /usr/local/opnsense/www/js/widgets/UniFiClients.js \
+       /usr/local/opnsense/www/js/widgets/UniFiWifi.js \
        /usr/local/opnsense/www/js/widgets/Metadata/UniFiFrontend.xml \
+       /usr/local/opnsense/www/js/widgets/Metadata/UniFiClients.xml \
+       /usr/local/opnsense/www/js/widgets/Metadata/UniFiWifi.xml \
        /usr/local/etc/rc.d/unifi_frontend_proxy \
        /usr/local/share/os-unifi-frontend/live-check.sh \
        /usr/local/etc/rc.d/unifi_frontend_mcp \

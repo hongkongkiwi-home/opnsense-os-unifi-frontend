@@ -1,0 +1,22 @@
+<metadata>
+    <unificlients>
+        <filename>UniFiClients.js</filename>
+        <link>/ui/unifi-frontend/clients/</link>
+        <endpoints>
+            <endpoint>/api/unifi-frontend/resources/search/clients</endpoint>
+            <endpoint>/api/unifi-frontend/resources/search/devices</endpoint>
+        </endpoints>
+        <translations>
+            <title>UniFi Clients</title>
+            <loading>Loading...</loading>
+            <no_clients>No clients</no_clients>
+            <client>Client</client>
+            <ip>IP</ip>
+            <connection>Connection</connection>
+            <wired>Wired</wired>
+            <blocked>Blocked</blocked>
+            <showing>Showing</showing>
+            <of>of</of>
+        </translations>
+    </unificlients>
+</metadata>
