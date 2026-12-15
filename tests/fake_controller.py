@@ -20,8 +20,11 @@ class ControllerState(object):
     def __init__(self):
         self.api_key = 'good-key'
         self.logins = 0
-        # Login failure behaviour: 'ok' (default), 'reject' (401 invalid
-        # credentials) or 'ban' (429 too many attempts) for guard tests.
+        # Login behaviour: 'ok' (default), 'reject' (401 invalid
+        # credentials), 'ban' (429 too many attempts), 'classic_only' (the
+        # UniFi OS path answers 401 LoginRequired like a self-hosted auth
+        # filter, so only /api/login works) or 'spa_200' (the UniFi OS path
+        # answers 200 with the SPA's HTML page).
         self.login_mode = 'ok'
         self.requests = []
         self.wlans = [{'_id': 'w1', 'name': 'home'}]
@@ -121,6 +124,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_raw(self, status, body, headers=None):
+        body = body.encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
     def _body(self):
         length = int(self.headers.get('Content-Length') or 0)
         if not length:
@@ -173,6 +185,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {'message': 'not found'})
         if path == '/api/auth/login' and method == 'POST':
             state.logins += 1
+            if state.login_mode == 'classic_only':
+                return self._send(401, {'meta': {'rc': 'error',
+                                                 'msg': 'api.err.LoginRequired'}})
+            if state.login_mode == 'spa_200':
+                return self._send_raw(200, '<!DOCTYPE html><html><body>'
+                                      '<div id="unifi-network-app-container">'
+                                      '</div></body></html>',
+                                      {'Content-Type': 'text/html'})
             if state.login_mode == 'ban':
                 return self._send(429, {'meta': {'rc': 'error',
                                                  'msg': 'api.err.UserTempBanned'},
@@ -186,6 +206,19 @@ class Handler(BaseHTTPRequestHandler):
             if state.send_csrf:
                 headers['X-CSRF-Token'] = 'tok-1'
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': []}, headers)
+        if path == '/api/login' and method == 'POST':
+            state.logins += 1
+            if state.login_mode == 'ban':
+                return self._send(429, {'meta': {'rc': 'error',
+                                                 'msg': 'api.err.UserTempBanned'},
+                                        'message': 'too many login attempts, '
+                                                   'please try again later'})
+            if body != {'username': 'admin', 'password': 'secret'}:
+                return self._send(401, {'meta': {'rc': 'error',
+                                                 'msg': 'api.err.Invalid'}})
+            return self._send(200, {'meta': {'rc': 'ok'}, 'data': []},
+                              {'Set-Cookie': 'TOKEN=abc; Path=/; HttpOnly',
+                               'X-CSRF-Token': 'tok-1'})
         if not self._authorized():
             return self._send(401, {'meta': {'rc': 'error', 'msg': 'api.err.LoginRequired'}})
         if method != 'GET' and self.headers.get('X-CSRF-Token') != 'tok-1':

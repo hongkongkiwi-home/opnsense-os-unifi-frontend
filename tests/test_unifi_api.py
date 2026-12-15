@@ -172,6 +172,10 @@ class LoginGuardTests(ControllerTestCase):
         return [r for r in self.server.state.requests
                 if r[1] == '/api/auth/login']
 
+    def login_paths(self):
+        return [r[1] for r in self.server.state.requests
+                if r[1] in ('/api/auth/login', '/api/login')]
+
     def guard_file(self):
         files = [f for f in os.listdir(self.state_dir)
                  if f.startswith('login-guard-')]
@@ -205,6 +209,27 @@ class LoginGuardTests(ControllerTestCase):
         self.wrong()
         self.assertEqual(len(self.login_requests()), 1,
                          'a credential rejection must not fall through to /api/login')
+
+    def test_auth_filter_401_falls_through_to_the_classic_login(self):
+        """Self-hosted controllers answer /api/auth/login with the auth
+        filter's 401 LoginRequired. That is not a rejected password, so the
+        classic /api/login must still be tried and used."""
+        self.server.state.login_mode = 'classic_only'
+        _, payload, _ = self.run_cli('describe')
+        self.assertTrue(payload['ok'], payload)
+        self.assertEqual(payload['data']['mode'], 'session')
+        self.assertEqual(payload['data']['api_root'], self.base + '/api')
+        self.assertEqual(self.login_paths(), ['/api/auth/login', '/api/login'])
+        self.assertEqual(payload['data']['login_guard']['fail_count'], 0)
+
+    def test_spa_html_200_is_not_a_login(self):
+        """The SPA answers unknown paths with 200 and HTML. Accepting that
+        as a login used to resolve the wrong API root."""
+        self.server.state.login_mode = 'spa_200'
+        _, payload, _ = self.run_cli('describe')
+        self.assertTrue(payload['ok'], payload)
+        self.assertEqual(payload['data']['api_root'], self.base + '/api')
+        self.assertEqual(self.login_paths(), ['/api/auth/login', '/api/login'])
 
     def test_password_change_allows_exactly_one_retry(self):
         self.server.state.login_mode = 'reject'

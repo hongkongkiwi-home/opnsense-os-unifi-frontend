@@ -352,6 +352,24 @@ impl UnifiClient {
             .to_string()
     }
 
+    /// A 200 only counts as a login when the controller hands out a session:
+    /// a cookie, a CSRF token, or an explicit JSON body. The SPA serves its
+    /// HTML page with a 200 for paths it does not know, which must not count.
+    fn login_confirmed(response: &Response) -> bool {
+        response.status == 200
+            && (response.header("set-cookie").is_some()
+                || response.header("x-csrf-token").is_some()
+                || response.header("content-type")
+                    .map(|value| value.to_ascii_lowercase().contains("json"))
+                    .unwrap_or(false))
+    }
+
+    /// The auth filter's 401 for "this is not a login endpoint", as opposed
+    /// to a rejected password (`api.err.Invalid` / `api.err.InvalidLogin`).
+    fn login_route_missing(message: &str) -> bool {
+        message.to_ascii_lowercase().contains("loginrequired")
+    }
+
     fn try_login(&mut self) -> Result<Option<String>, UnifiError> {
         if self.username.is_empty() || self.password.is_empty() {
             return Ok(None);
@@ -386,7 +404,7 @@ impl UnifiClient {
                     continue;
                 }
             };
-            if response.status == 200 {
+            if Self::login_confirmed(&response) {
                 guard.record_success();
                 self.absorb_cookies(&response);
                 if let Some(token) = response.header("x-csrf-token") {
@@ -400,6 +418,14 @@ impl UnifiClient {
                 self.state()["api_root"] = json!(root);
                 self.save_state();
                 return Ok(self.api_root.clone());
+            }
+            if response.status == 200 {
+                // A bare 200 is not a login: this controller's SPA answers
+                // unknown API paths with its HTML page. Try the next layout.
+                last_error = Some(UnifiError::new(
+                    "the controller answered the login request without a session",
+                ));
+                continue;
             }
             let message = Self::login_message(&response);
             if response.status == 429 || login_ban(&message) {
@@ -420,6 +446,13 @@ impl UnifiClient {
                 ));
             }
             if response.status == 400 || response.status == 401 || response.status == 403 {
+                if Self::login_route_missing(&message) {
+                    // The auth filter answers paths that are not login
+                    // endpoints with 401 LoginRequired. That says nothing
+                    // about the credentials, so try the next layout.
+                    last_error = Some(self.error_from(&response, "login failed"));
+                    continue;
+                }
                 // The credentials were rejected. Stop here even in auto mode:
                 // the second login path would reject them too, and every
                 // attempt counts toward the controller's ban. 404/405 below
