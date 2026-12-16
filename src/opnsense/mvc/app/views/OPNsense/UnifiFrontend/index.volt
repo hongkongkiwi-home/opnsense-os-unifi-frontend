@@ -26,7 +26,6 @@
 <script>
 $(document).ready(function () {
     var consoleRunning = false;
-    var mcpRunning = false;
 
     function showError(error) {
         var message = (error && error.message) ? error.message : 'Request failed';
@@ -139,7 +138,6 @@ $(document).ready(function () {
 
     function loadMcp() {
         return apiGet('/api/unifi-frontend/mcp/status').then(function (status) {
-            mcpRunning = !!(status.running && status.enabled);
             $('#unifi-mcp-state').text(status.running ? '{{ lang._("running") }}' : '{{ lang._("stopped") }}');
             $('#unifi-mcp-endpoint').text(status.endpoint || '');
             $('#unifi-mcp-note').toggleClass('hidden', status.enabled && status.running)
@@ -168,7 +166,7 @@ $(document).ready(function () {
             if (load) { load(); }
         }
         if (target === '#tab-console') { loadConsole(); }
-        if (target === '#tab-settings') { loadMcp(); }
+        if (target === '#tab-settings') { loadMcp(); loadConsole(); }
     });
 
     $('#unifi-console-start').on('click', function () { consoleAction('start'); });
@@ -314,26 +312,40 @@ $(document).ready(function () {
     $('#save-general').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_general', function () {
             loadStatus();
+            // The proxy bakes in the controller URL: apply a change to a
+            // running daemon now instead of on its next manual restart.
+            apiGet('/api/unifi-frontend/console/status').then(function (status) {
+                if (status.running) {
+                    return apiPost('/api/unifi-frontend/console/restart', {});
+                }
+            }).then(loadConsole).catch(showError);
         });
     });
     $('#save-console').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_console', function () {
-            // Settings only take effect when the daemon (re)starts; do it
-            // for the user if it was running.
-            if (consoleRunning) {
-                apiPost('/api/unifi-frontend/console/restart', {}).then(loadConsole).catch(showError);
-            } else {
-                loadConsole();
-            }
+            // Settings only take effect on (re)start. Ask the daemon state
+            // instead of trusting a tab that may never have been opened:
+            // a running proxy is restarted, and disabled means stopped.
+            var enabled = $('input[id="unifi.console.enabled"]').is(':checked');
+            apiGet('/api/unifi-frontend/console/status').then(function (status) {
+                if (!status.running) {
+                    return;
+                }
+                return apiPost('/api/unifi-frontend/console/' +
+                               (enabled ? 'restart' : 'stop'), {});
+            }).then(loadConsole).catch(showError);
         });
     });
     $('#save-mcp').on('click', function () {
         saveFormToEndpoint('/api/unifi-frontend/settings/set', 'frm_mcp', function () {
-            if (mcpRunning) {
-                apiPost('/api/unifi-frontend/mcp/restart', {}).then(loadMcp).catch(showError);
-            } else {
-                loadMcp();
-            }
+            var enabled = $('input[id="unifi.mcp.enabled"]').is(':checked');
+            apiGet('/api/unifi-frontend/mcp/status').then(function (status) {
+                if (!status.running) {
+                    return;
+                }
+                return apiPost('/api/unifi-frontend/mcp/' +
+                               (enabled ? 'restart' : 'stop'), {});
+            }).then(loadMcp).catch(showError);
         });
     });
     $('#mcp-rotate').on('click', function () {
