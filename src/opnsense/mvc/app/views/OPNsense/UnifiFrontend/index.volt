@@ -251,8 +251,10 @@ $(document).ready(function () {
                 notes.push(['info', '{{ lang._("A UniFi controller is installed on this firewall at") }} ' +
                     esc(localCtrl.url) + ' — {{ lang._("use it as the controller URL above.") }}']);
             }
-        } else if (info.controller_reachable === false) {
-            notes.push(['warning', '{{ lang._("The controller URL is not reachable from this firewall. Is the controller running, and is the port right? Locally installed controllers often move their port (unifi.https.port) when the default is taken.") }}']);
+        } else if (info.controller_reachable === false) {            notes.push(['warning', '{{ lang._("The controller URL is not reachable from this firewall. Is the controller running, and is the port right? Locally installed controllers often move their port (unifi.https.port) when the default is taken.") }}']);
+        }
+        if (localCtrl.present && localCtrl.boot_enabled === false) {
+            notes.push(['warning', '{{ lang._("The UniFi controller is installed but not enabled at boot. Enable it in the Unifi page (or set unifi_enable=YES), or it will not start after a reboot.") }}']);
         }
         if (url && localCtrl.url && url.indexOf('127.0.0.1') !== -1 && url !== localCtrl.url) {
             notes.push(['info', '{{ lang._("The local controller reports") }} ' + esc(localCtrl.url) +

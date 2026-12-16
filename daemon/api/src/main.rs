@@ -182,6 +182,7 @@ fn run_detect() -> Value {
     json!({
         "local": found.present,
         "service": found.service,
+        "boot_enabled": found.boot_enabled,
         "ui_port": found.ui_port,
         "url": found.url,
     })

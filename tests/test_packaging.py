@@ -249,6 +249,18 @@ class ServiceRegistrationTests(unittest.TestCase):
                         '/var/run/unifi_frontend_mcp.pid'):
             self.assertIn(pidfile, text, 'status needs %s' % pidfile)
 
+    def test_local_controller_wrapper_covers_package_names(self):
+        """The unifi9 port, the os-unifi9-maxit GUI and older versioned
+        ports all ship an rc.d script; the wrapper must probe the known
+        names instead of assuming 'unifi'."""
+        path = os.path.join(SRC, 'scripts', 'OPNsense', 'UnifiFrontend',
+                            'unifi-controller-service.sh')
+        with open(path) as handle:
+            text = handle.read()
+        for name in ('unifi', 'unifi9', 'unifi8'):
+            self.assertIn(name, text)
+        self.assertIn('service "$SERVICE"', text)
+
     def test_xmlrpc_sync_declares_the_model_section(self):
         """HA settings sync (services_sync) copies the section named here to
         the CARP peer and restarts the services listed."""

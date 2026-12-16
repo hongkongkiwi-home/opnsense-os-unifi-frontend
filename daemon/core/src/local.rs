@@ -27,26 +27,110 @@ pub struct LocalController {
     /// rc.d service name, present only when a local install was detected.
     pub present: bool,
     pub service: String,
+    /// True/false when the service has an `_enable` setting; None when unset.
+    pub boot_enabled: Option<bool>,
     /// Port from unifi.https.port (defaults to 8443).
     pub ui_port: Option<u16>,
     /// Where the local controller UI listens, e.g. https://127.0.0.1:8445.
     pub url: Option<String>,
 }
 
+/// rc.d names the community packages use, most likely first: the plain
+/// `unifi9` port, older versioned ports, and the name the maxit GUI expects.
+const SERVICE_CANDIDATES: &[&str] = &["unifi", "unifi9", "unifi8"];
+
+/// Where the ports install the controller when the rc.d script does not say.
+const DEFAULT_INSTALL_DIR: &str = "usr/local/share/java/unifi";
+
 /// Detect a locally installed UniFi controller and the port its UI uses.
 pub fn detect_local_controller() -> LocalController {
-    let present = root()
-        .join("usr/local/etc/rc.d/unifi")
-        .is_file();
-    let props = root().join("usr/local/share/java/unifi/data/system.properties");
-    let ui_port = read_ui_port(&props);
+    detect_in(&root())
+}
+
+fn detect_in(base: &std::path::Path) -> LocalController {
+    let service = detect_service_in(base);
+    let install = service
+        .as_deref()
+        .map(|name| install_dir_in(base, name))
+        .unwrap_or_else(|| base.join(DEFAULT_INSTALL_DIR));
+    let ui_port = read_ui_port(&install.join("data/system.properties"));
     let url = ui_port.map(|port| format!("https://127.0.0.1:{}", port));
     LocalController {
-        present,
-        service: "unifi".to_string(),
+        present: service.is_some(),
+        service: service.clone().unwrap_or_else(|| "unifi".to_string()),
+        boot_enabled: service.as_deref().and_then(|name| boot_enabled_in(base, name)),
         ui_port,
         url,
     }
+}
+
+fn detect_service_in(base: &std::path::Path) -> Option<String> {
+    SERVICE_CANDIDATES
+        .iter()
+        .find(|name| base.join("usr/local/etc/rc.d").join(name).is_file())
+        .map(|name| (*name).to_string())
+}
+
+/// The install dir from the rc.d script's `unifi_chdir`, because packages
+/// move it. Accepts both `unifi_chdir=...` and the rc.subr
+/// `: ${unifi_chdir=...}` default form.
+fn install_dir_in(base: &std::path::Path, service: &str) -> PathBuf {
+    let script = base.join(format!("usr/local/etc/rc.d/{}", service));
+    if let Ok(body) = std::fs::read_to_string(&script) {
+        if let Some(dir) = parse_chdir(&body) {
+            return base.join(dir.trim_start_matches('/'));
+        }
+    }
+    base.join(DEFAULT_INSTALL_DIR)
+}
+
+pub fn parse_chdir(body: &str) -> Option<String> {
+    for raw in body.lines() {
+        let line = raw.trim();
+        let line = line.strip_prefix(": ").unwrap_or(line);
+        let rest = match line
+            .strip_prefix("${unifi_chdir=")
+            .or_else(|| line.strip_prefix("${unifi_chdir:="))
+            .or_else(|| line.strip_prefix("unifi_chdir="))
+        {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let value = rest
+            .trim_end_matches('}')
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        if !value.is_empty() {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+/// Whether the service starts at boot. rc.conf.d/<service> is read after
+/// /etc/rc.conf, so a value there wins (the maxit GUI renders it).
+fn boot_enabled_in(base: &std::path::Path, service: &str) -> Option<bool> {
+    let key = format!("{}_enable=", service);
+    let paths = [
+        base.join("etc/rc.conf"),
+        base.join(format!("etc/rc.conf.d/{}", service)),
+    ];
+    let mut value = None;
+    for path in paths {
+        let Ok(body) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for line in body.lines() {
+            let line = line.trim();
+            let Some(raw) = line.strip_prefix(key.as_str()) else {
+                continue;
+            };
+            let raw = raw.trim().trim_matches('"').trim_matches('\'');
+            value = Some(matches!(raw, "YES" | "yes" | "TRUE" | "true" | "1"));
+        }
+    }
+    value
 }
 
 /// Parse unifi.https.port out of a system.properties file.
@@ -130,9 +214,15 @@ pub fn url_reachable(url: &str, timeout: Duration) -> Option<bool> {
 }
 
 /// Recent error-ish lines from the local controller's server.log — a moved
-/// or blocked port usually shows up here as a bind failure.
+/// or blocked port usually shows up here as a bind failure. The log lives
+/// under the install dir (`<unifi_chdir>/logs/server.log`), not /var/db.
 pub fn unifi_bind_errors(limit: usize) -> Vec<String> {
-    let log = root().join("var/db/unifi/logs/server.log");
+    unifi_bind_errors_in(&root(), limit)
+}
+
+fn unifi_bind_errors_in(base: &std::path::Path, limit: usize) -> Vec<String> {
+    let service = detect_service_in(base).unwrap_or_else(|| "unifi".to_string());
+    let log = install_dir_in(base, &service).join("logs/server.log");
     filter_bind_errors(&std::fs::read_to_string(log).unwrap_or_default(), limit)
 }
 
@@ -216,5 +306,81 @@ mod tests {
         assert!(errors[1].contains("WARN")); // file order: oldest first
         assert_eq!(filter_bind_errors(body, 1).len(), 1);
         assert!(filter_bind_errors("all quiet", 5).is_empty());
+    }
+
+    /// Unique throwaway tree, so tests never share state or the process env.
+    fn fixture(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "unifi-local-{}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst),
+            name
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        dir
+    }
+
+    fn write(base: &std::path::Path, rel: &str, body: &str) {
+        let path = base.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("parents");
+        std::fs::write(path, body).expect("fixture file");
+    }
+
+    #[test]
+    fn picks_the_first_installed_service_script() {
+        let dir = fixture("service");
+        write(&dir, "usr/local/etc/rc.d/unifi9", "#!/bin/sh\n");
+        let found = detect_in(&dir);
+        assert!(found.present);
+        assert_eq!(found.service, "unifi9");
+
+        let both = fixture("service-order");
+        write(&both, "usr/local/etc/rc.d/unifi", "#!/bin/sh\n");
+        write(&both, "usr/local/etc/rc.d/unifi9", "#!/bin/sh\n");
+        assert_eq!(detect_in(&both).service, "unifi");
+        assert!(!detect_in(&fixture("empty")).present);
+    }
+
+    #[test]
+    fn install_dir_follows_unifi_chdir() {
+        let dir = fixture("chdir");
+        write(&dir, "usr/local/etc/rc.d/unifi",
+              ": ${unifi_chdir=/opt/unifi}\nunifi_enable=\"YES\"\n");
+        write(&dir, "opt/unifi/data/system.properties", "unifi.https.port=8445\n");
+        let found = detect_in(&dir);
+        assert_eq!(found.ui_port, Some(8445));
+        assert_eq!(found.url.as_deref(), Some("https://127.0.0.1:8445"));
+        assert_eq!(parse_chdir("unifi_chdir=\"/opt/x\"\n"), Some("/opt/x".to_string()));
+        assert_eq!(parse_chdir("#!/bin/sh\n"), None);
+    }
+
+    #[test]
+    fn boot_enable_comes_from_rc_conf_then_rc_conf_d() {
+        let dir = fixture("boot");
+        write(&dir, "usr/local/etc/rc.d/unifi", "#!/bin/sh\n");
+        write(&dir, "etc/rc.conf", "unifi_enable=\"YES\"\n");
+        assert_eq!(detect_in(&dir).boot_enabled, Some(true));
+        write(&dir, "etc/rc.conf.d/unifi", "unifi_enable=\"NO\"\n");
+        assert_eq!(detect_in(&dir).boot_enabled, Some(false));
+        write(&dir, "etc/rc.conf.d/unifi", "unifi_enable=\"YES\"\n");
+        assert_eq!(detect_in(&dir).boot_enabled, Some(true));
+        assert_eq!(detect_in(&fixture("boot-unset")).boot_enabled, None);
+    }
+
+    #[test]
+    fn bind_errors_come_from_the_install_dir() {
+        let dir = fixture("bindlog");
+        write(&dir, "usr/local/etc/rc.d/unifi", "#!/bin/sh\n");
+        write(&dir, "usr/local/share/java/unifi/logs/server.log",
+              "INFO ok\nERROR javax.net bind failed: Address already in use\n");
+        let errors = unifi_bind_errors_in(&dir, 5);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("Address already in use"));
+        // The old /var/db path is not where the port writes its log.
+        write(&dir, "var/db/unifi/logs/server.log", "ERROR bind failed\n");
+        assert_eq!(unifi_bind_errors_in(&dir, 5).len(), 1);
     }
 }

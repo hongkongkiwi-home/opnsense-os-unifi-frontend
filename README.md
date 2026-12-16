@@ -43,6 +43,25 @@ Three replaceable pieces, all driven by one resource registry:
    an optional MCP server daemon built on the same `unifi-frontend-core`
    crate.
 
+### Controller setups
+
+The controller can run anywhere the firewall can reach:
+
+- **On the firewall, `unifi9` package** (optionally with the
+  `os-unifi9-maxit` GUI, enabled or not): both ship the same
+  `/usr/local/etc/rc.d/unifi` service and `/usr/local/share/java/unifi/data`
+  layout. Detection probes the `unifi`, `unifi9` and `unifi8` rc.d names,
+  follows the script's `unifi_chdir`, and reports whether the service is set
+  to start at boot (`unifi_enable`), so a controller that was started by hand
+  is flagged before the next reboot.
+- **A UniFi OS console** (UDM, Cloud Key), a Linux host, VM or container:
+  point the controller URL at it and use an API key or a local account. The
+  local-only features (Detect, diagnostics, "Restart controller service")
+  report that no local controller was installed.
+
+Everything except those local helpers goes through the controller API, so the
+controller's own web UI is never required by the plugin.
+
 ### Registry coverage
 
 | Area | Objects |

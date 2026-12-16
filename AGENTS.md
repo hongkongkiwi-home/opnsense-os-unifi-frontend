@@ -54,11 +54,16 @@ name: `os-unifi-frontend`. Menu: Services → UniFi Frontend
     Staged at `src/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-mcp`
     during builds (gitignored).
   - **Local detection (`daemon/core/src/local.rs`):** `detect` and
-    `diagnostics` helper commands probe the machine only (rc.d script,
-    `system.properties` `unifi.https.port`, port bind checks via raw libc
-    bind, `server.log` bind errors) — env root `UNIFI_FRONTEND_LOCAL_ROOT`
-    for tests; `unifi-controller-service.sh` wraps `service unifi` for
-    configd since script_output swallows stdout on nonzero exit.
+    `diagnostics` probe the machine only. Service candidates are `unifi`,
+    `unifi9` and `unifi8`; the install dir comes from the rc.d script's
+    `unifi_chdir` (both the `x=` and rc.subr `: ${x=…}` forms), the UI port
+    from `<install>/data/system.properties` `unifi.https.port`, and
+    `boot_enabled` from `_enable` in `/etc/rc.conf` then
+    `/etc/rc.conf.d/<service>` (the maxit GUI renders the latter). Bind
+    errors are read from `<install>/logs/server.log`; port collision checks
+    use a raw libc bind. Env root `UNIFI_FRONTEND_LOCAL_ROOT` for fixtures.
+    `unifi-controller-service.sh` probes the same service candidates for
+    configd, since script_output swallows stdout on nonzero exit.
 - **PHP layer (`src/opnsense/mvc/app/…/UnifiFrontend/`):** model
   (`UnifiFrontend.xml`, mount `//OPNsense/UnifiFrontend`), ACL
   (`ui/unifi-frontend/*`, `api/unifi-frontend/*`), menu, `Client.php`
@@ -150,10 +155,11 @@ python3 tests/test_unifi_api.py            # suites also run standalone (need st
 - **Paths follow the rename:** `/usr/local/etc/unifi-frontend/`,
   `/var/db/unifi-frontend`, pidfiles `/var/run/unifi_frontend_*.pid`,
   logs `/var/log/unifi_frontend_*.log`.
-- **Nothing here has been exercised on a live OPNsense box yet** — all
-  suites are offline (fake controller + fake TLS upstream). The WebGUI
-  certificate export is verified against upstream
-  (`src/www/system_advanced_admin.php` reads the same
-  `system.webgui.ssl-certref` field); the configd action wire form is
-  the remaining guess and `scripts/live-check.sh` verifies them, the
-  reads and the TLS handshake in one command on the box.
+- **Live status (December 2026):** the plugin has been deployed to an
+  OPNsense 26.7 (FreeBSD 15.1) firewall next to a self-hosted UniFi Network
+  9.5.21 controller. Verified live: the deploy path, the configd action wire
+  form, `detect`/`diagnostics`, TLS against the controller's own certificate,
+  and the login flow (self-hosted `/api` root, auth-filter 401 fallback, SPA
+  200 rejection). Not yet verified with a working API account: full CRUD,
+  device/client commands and the MCP tools. The offline suites remain the
+  gate; keep them green.
