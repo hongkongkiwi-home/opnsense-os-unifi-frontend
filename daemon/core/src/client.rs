@@ -458,7 +458,18 @@ impl UnifiClient {
                 // attempt counts toward the controller's ban. 404/405 below
                 // is the real controller-type detection case.
                 guard.record_credentials_failure();
-                return Err(self.error_from(&response, "login failed"));
+                let error = self.error_from(&response, "login failed");
+                // The controller's own text is terse ("api.err.Invalid"),
+                // and it is what a cloud/SSO account produces here, so say
+                // what a working credential actually is.
+                return Err(UnifiError::with_status(
+                    format!(
+                        "{}; use a local UniFi admin account — cloud/SSO \
+                         accounts cannot sign in through the API",
+                        error.message
+                    ),
+                    error.status.unwrap_or(response.status),
+                ));
             }
             // Endpoint absent or controller error: try the next candidate.
             last_error = Some(self.error_from(&response, "login failed"));

@@ -266,6 +266,10 @@ $(document).ready(function () {
             notes.push(['warning', '{{ lang._("The MCP port") }} ' + esc(info.mcp_port) +
                 ' {{ lang._("is already bound by another process.") }}']);
         }
+        var verifyTls = $('input[id="unifi.general.verify_tls"]').is(':checked');
+        if (url && verifyTls && /(^|:\/\/)(127\.0\.0\.1|localhost)([:/]|$)/.test(url)) {
+            notes.push(['warning', '{{ lang._("Certificate verification will fail for 127.0.0.1 unless the controller certificate lists that IP. Use the hostname the certificate covers, or disable verification.") }}']);
+        }
         (info.bind_errors || []).forEach(function (line) {
             notes.push(['warning', '{{ lang._("UniFi controller log:") }} ' + esc(line)]);
         });

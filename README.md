@@ -140,11 +140,17 @@ Settings live under **Services → UniFi Frontend → Settings**
 (`/ui/unifi-frontend/`).
 
 1. Set the controller URL: `https://<host>:8443` for a self-hosted Network
-   Application, `https://<address>` for a UniFi OS console.
+   Application, `https://<address>` for a UniFi OS console. With certificate
+   verification on (the default) use a name the controller certificate
+   covers; `https://127.0.0.1:8443` only verifies when the certificate lists
+   that IP.
 2. Create an API key under *Settings → Control Plane → Integrations* and
    paste it in.
 3. Add a local account for writes (required for edits, device/client
-   actions, and every classic-only object).
+   actions, and every classic-only object). It must be a **local** UniFi
+   admin with a local username and password; Ubiquiti cloud/SSO accounts
+   cannot sign in through the API and the controller answers
+   `api.err.Invalid`.
 4. Press **Test connection**; the Status tab shows the authentication mode,
    visible sites and per-subsystem health.
 

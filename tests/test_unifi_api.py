@@ -210,6 +210,14 @@ class LoginGuardTests(ControllerTestCase):
         self.assertEqual(len(self.login_requests()), 1,
                          'a credential rejection must not fall through to /api/login')
 
+    def test_rejected_credentials_point_at_a_local_account(self):
+        """The controller's api.err.Invalid is also what a cloud/SSO
+        account produces, so the error must say a local admin is required."""
+        self.server.state.login_mode = 'reject'
+        _, payload, _ = self.run_cli('describe')
+        self.assertFalse(payload['ok'])
+        self.assertIn('local UniFi admin account', payload['error'])
+
     def test_auth_filter_401_falls_through_to_the_classic_login(self):
         """Self-hosted controllers answer /api/auth/login with the auth
         filter's 401 LoginRequired. That is not a rejected password, so the
