@@ -28,15 +28,24 @@ if [ -f "$SRC_DIR/scripts/live-check.sh" ]; then
     install -m 0755 "$SRC_DIR/scripts/live-check.sh" \
         /usr/local/share/os-unifi-frontend/live-check.sh
 fi
-if [ -f "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" ]; then
-    install -m 0755 "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" \
-        /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
-elif command -v cargo >/dev/null 2>&1; then
+BIN_DIR=/usr/local/opnsense/scripts/OPNsense/UnifiFrontend
+for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+    if [ -f "$SRC_DIR/dist/$name-freebsd-amd64" ]; then
+        install -m 0755 "$SRC_DIR/dist/$name-freebsd-amd64" "$BIN_DIR/$name"
+    fi
+done
+if [ ! -f "$SRC_DIR/dist/unifi-frontend-proxy-freebsd-amd64" ] && command -v cargo >/dev/null 2>&1; then
     (cd "$SRC_DIR/daemon" && cargo build --release)
-    install -m 0755 "$SRC_DIR/daemon/target/release/unifi-frontend-proxy" \
-        /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy
-else
-    echo "WARNING: no proxy binary available; the embedded console tab will not start." >&2
+    for name in unifi-frontend-proxy unifi-frontend-api unifi-frontend-mcp; do
+        install -m 0755 "$SRC_DIR/daemon/target/release/$name" "$BIN_DIR/$name"
+    done
+fi
+# The tarball carries no binaries. Without the helper every page and widget
+# fails with "no usable output" while the installer claims success.
+if [ ! -x "$BIN_DIR/unifi-frontend-api" ]; then
+    echo "ERROR: unifi-frontend-api was not installed; the plugin cannot reach the controller." >&2
+    echo "       Use the .pkg (scripts/build-pkg.sh ships all three binaries) instead of this tarball installer." >&2
+    exit 1
 fi
 chmod 0755 /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/* \
            /usr/local/etc/rc.d/unifi_frontend_proxy \

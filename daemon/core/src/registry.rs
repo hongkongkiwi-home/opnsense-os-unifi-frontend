@@ -34,8 +34,6 @@ pub struct Resource {
     pub fields: Vec<&'static str>,
     /// Report endpoints: append `?start=&end=` over this many hours.
     pub timespan_hours: Option<i64>,
-    /// v2 paths (session mode only, mirrors the classic root).
-    pub v2: bool,
     /// Some listings are POSTs with a fixed payload.
     pub list_method: Option<&'static str>,
     pub list_payload: Option<Value>,
@@ -73,7 +71,6 @@ const fn base(label: &'static str, path: &'static str) -> Resource {
         columns: vec![],
         fields: vec![],
         timespan_hours: None,
-        v2: false,
         list_method: None,
         list_payload: None,
         settings_key: None,
@@ -274,13 +271,11 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("Daily gateway stats", "s/{site}/stat/report/daily.gw")
         }),
         ("ap_groups", Resource {
-            v2: true,
             columns: vec![col("name", "Name"), colk("device_macs", "Devices", "list")],
             fields: vec!["name", "device_macs"],
             ..base("AP groups", "v2/site/{site}/apgroups")
         }),
         ("traffic_rules", Resource {
-            v2: true,
             columns: vec![col("name", "Name"), colk("enabled", "Enabled", "bool"),
                        col("action", "Action"), col("description", "Description")],
             fields: vec!["name", "enabled", "action", "description",
@@ -290,7 +285,6 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("Traffic rules", "v2/site/{site}/trafficrules")
         }),
         ("traffic_routes", Resource {
-            v2: true,
             columns: vec![col("name", "Name"), colk("enabled", "Enabled", "bool"),
                        col("description", "Description")],
             fields: vec!["name", "enabled", "description", "matching_target",
@@ -337,6 +331,7 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("DPI stats", "s/{site}/stat/dpi")
         }),
         ("snmp_settings", Resource {
+            singleton: true,
             settings_key: Some("snmp"),
             set_path: Some("s/{site}/set/setting/snmp"),
             columns: vec![col("key", "Section"), colk("snmp_enabled", "Enabled", "bool")],
@@ -344,6 +339,7 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("SNMP settings", "s/{site}/get/setting")
         }),
         ("ntp_settings", Resource {
+            singleton: true,
             settings_key: Some("ntp"),
             set_path: Some("s/{site}/set/setting/ntp"),
             columns: vec![col("key", "Section"), colk("ntp_enabled", "Enabled", "bool")],
@@ -351,6 +347,7 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("NTP settings", "s/{site}/get/setting")
         }),
         ("syslog_settings", Resource {
+            singleton: true,
             settings_key: Some("rsyslogd"),
             set_path: Some("s/{site}/set/setting/rsyslogd"),
             columns: vec![col("key", "Section"), colk("enabled", "Enabled", "bool"),
@@ -361,6 +358,7 @@ pub static RESOURCES: LazyLock<BTreeMap<&'static str, Resource>> = LazyLock::new
             ..base("Remote syslog settings", "s/{site}/get/setting")
         }),
         ("mgmt_settings", Resource {
+            singleton: true,
             settings_key: Some("mgmt"),
             set_path: Some("s/{site}/set/setting/mgmt"),
             columns: vec![col("key", "Section"), colk("ssh_enabled", "SSH", "bool")],

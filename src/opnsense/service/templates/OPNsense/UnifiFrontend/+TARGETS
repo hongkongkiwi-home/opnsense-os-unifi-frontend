@@ -1,6 +1,6 @@
-unifi_plugin_config.json:/usr/local/etc/unifi-frontend/config.json
+unifi_plugin_config.json:/usr/local/etc/unifi-frontend/config.json::0600
 unifi_proxy_config.json:/usr/local/etc/unifi-frontend/proxy.json
-unifi_frontend_mcp_config.json:/usr/local/etc/unifi-frontend/mcp.json
+unifi_frontend_mcp_config.json:/usr/local/etc/unifi-frontend/mcp.json::0600
 newsyslog.conf:/etc/newsyslog.conf.d/unifi-frontend.conf
 unifi_proxy_rc.conf.d:/etc/rc.conf.d/unifi_frontend_proxy
 unifi_mcp_rc.conf.d:/etc/rc.conf.d/unifi_frontend_mcp

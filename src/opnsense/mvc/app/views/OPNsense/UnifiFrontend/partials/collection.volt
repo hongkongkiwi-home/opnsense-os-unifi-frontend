@@ -532,7 +532,7 @@ $(document).ready(function () {
         $('#unifi-edit-title').text(row ? '{{ lang._("Edit") }} ' + resource.label
                                        : '{{ lang._("Create") }} ' + resource.label);
         $('#unifi-edit').attr('data-id', identifier || '');
-        $('#unifi-edit-delete').toggleClass('hidden', !identifier);
+        $('#unifi-edit-delete').toggleClass('hidden', !identifier || !!resource.singleton);
         var body = $('#unifi-edit-body').empty();
         (resource.fields || []).forEach(function (field) {
             body.append(fieldInput(resource, field, row ? row[field] : ''));

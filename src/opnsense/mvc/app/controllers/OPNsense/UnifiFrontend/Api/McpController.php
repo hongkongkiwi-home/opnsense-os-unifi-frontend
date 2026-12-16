@@ -30,6 +30,7 @@ namespace OPNsense\UnifiFrontend\Api;
 
 use OPNsense\Base\ApiControllerBase;
 use OPNsense\Core\Backend;
+use OPNsense\Core\Config;
 use OPNsense\UnifiFrontend\Client;
 use OPNsense\UnifiFrontend\UnifiFrontend;
 
@@ -138,7 +139,10 @@ class McpController extends ApiControllerBase
         // back.
         if (!empty($wasRunning['running'])
             && (string)$model->mcp->enabled === '1') {
-            (new Client())->call('mcp_restart');
+            $restart = (new Client())->call('mcp_restart');
+            if (empty($restart['ok'])) {
+                return ['status' => 'failed', 'message' => $this->errorOf($restart)];
+            }
         }
         return $this->statusAction();
     }
@@ -147,7 +151,10 @@ class McpController extends ApiControllerBase
     {
         try {
             $model->mcp->token = bin2hex(random_bytes(24));
-            $model->save();
+            // BaseModel has no save(): persist through the Config singleton,
+            // the same way ApiMutableModelControllerBase does.
+            $model->serializeToConfig();
+            Config::getInstance()->save();
         } catch (\Throwable $exception) {
             return 'could not save the new token: ' . $exception->getMessage();
         }

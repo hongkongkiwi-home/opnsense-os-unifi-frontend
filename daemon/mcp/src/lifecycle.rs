@@ -253,6 +253,10 @@ fn reopen_log() {
 /// Foreground serve: bind (unless a prepared listener is handed over by
 /// `start`), log the listening line, run until stopped.
 pub fn command_serve(config: McpConfig, listener: Option<TcpListener>) -> i32 {
+    if !config.enabled {
+        eprintln!("unifi_frontend_mcp: MCP server disabled in configuration");
+        return 1;
+    }
     let listener = match listener {
         Some(listener) => listener,
         None => match bind(&config) {

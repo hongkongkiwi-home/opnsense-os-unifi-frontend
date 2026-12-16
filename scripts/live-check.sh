@@ -50,11 +50,14 @@ check_action() {
 }
 
 echo "== configd action names =="
+# configctl exits 0 even for unknown actions, and "configctl actions" does not
+# exist here, so check registration in the file configd loads.
+ACTIONS_FILE=/usr/local/opnsense/service/conf/actions.d/actions_unifi_frontend.conf
 for action in describe registry health detect diagnostics controller_status proxy_status mcp_status; do
-    if configctl unifi_frontend "$action" >/dev/null 2>&1; then
-        pass "action name unifi_frontend $action accepted"
+    if grep -qx "\[$action\]" "$ACTIONS_FILE" 2>/dev/null; then
+        pass "action name unifi_frontend $action registered"
     else
-        fail "action name unifi_frontend $action" "configd rejected the action"
+        fail "action name unifi_frontend $action" "missing from $ACTIONS_FILE"
     fi
 done
 

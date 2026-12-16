@@ -28,7 +28,7 @@ struct Args {
     config: PathBuf,
     state_dir: PathBuf,
     site: Option<String>,
-    timeout: u64,
+    timeout: Option<u64>,
     force_login: bool,
     command: Option<String>,
     positional: Vec<String>,
@@ -45,7 +45,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         config: PathBuf::from(DEFAULT_CONFIG),
         state_dir: PathBuf::from(DEFAULT_STATE_DIR),
         site: None,
-        timeout: 20,
+        timeout: None,
         force_login: false,
         command: None,
         positional: Vec::new(),
@@ -68,7 +68,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--site" => args.site = Some(take(1)?),
             "--timeout" => {
                 let raw = take(1)?;
-                args.timeout = raw.parse().map_err(|_| format!("argument --timeout: invalid int value '{}'", raw))?;
+                args.timeout = Some(raw.parse().map_err(|_| format!("argument --timeout: invalid int value '{}'", raw))?);
             }
             "--force-login" => args.force_login = true,
             "--payload" => args.payload = Some(take(1)?),
@@ -246,15 +246,27 @@ fn main() {
     }
     // Local-only commands: no controller contact, so they work even when
     // nothing is configured yet (and must not touch the login guard).
+    // These two still run under the panic guard: a malformed log line or a
+    // truncated multibyte string must ship an envelope, not abort without
+    // stdout (configd would show a bare "Execute error").
     match args.command.as_deref() {
         Some("detect") => {
-            print_envelope(&json!({"ok": true, "data": run_detect()}));
+            let data = std::panic::catch_unwind(run_detect).unwrap_or_else(|_| {
+                json!({"local": false, "service": "", "boot_enabled": null,
+                       "ui_port": null, "url": null})
+            });
+            print_envelope(&json!({"ok": true, "data": data}));
             return;
         }
         Some("diagnostics") => {
-            let envelope = match run_diagnostics(&args) {
-                Ok(data) => json!({"ok": true, "data": data}),
-                Err(error) => json!({"ok": false, "error": error.message, "status": error.status}),
+            let envelope = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                run_diagnostics(&args)
+            })) {
+                Ok(Ok(data)) => json!({"ok": true, "data": data}),
+                Ok(Err(error)) => {
+                    json!({"ok": false, "error": error.message, "status": error.status})
+                }
+                Err(_) => json!({"ok": false, "error": "internal error, see the daemon log"}),
             };
             print_envelope(&envelope);
             return;
@@ -270,7 +282,12 @@ fn main() {
             config["site"] = json!(site);
         }
         config["force_login"] = json!(args.force_login);
-        let mut client = UnifiClient::from_config(&config, &args.state_dir, args.timeout)?;
+        // The settings timeout applies when the flag is absent (configd
+        // actions do not pass --timeout).
+        let timeout = args.timeout
+            .or_else(|| config.get("timeout").and_then(Value::as_u64))
+            .unwrap_or(20);
+        let mut client = UnifiClient::from_config(&config, &args.state_dir, timeout)?;
         dispatch(&mut client, &args)
     }))
     .unwrap_or_else(|panic| {

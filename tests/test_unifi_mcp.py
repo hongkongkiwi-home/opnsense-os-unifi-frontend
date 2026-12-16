@@ -544,6 +544,15 @@ class DaemonLifecycleTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertIn('disabled', result['error'])
 
+    def test_disabled_config_refuses_to_serve(self):
+        self.write_config(enabled=False)
+        result = subprocess.run(
+            [self.binary, 'serve', '--config', self.config,
+             '--pidfile', self.pidfile, '--logfile', self.logfile],
+            capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('disabled', result.stderr)
+
     def test_no_token_refuses_to_start(self):
         self.write_config(token='')
         result = self.run_command('start')

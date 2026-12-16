@@ -15,15 +15,18 @@ impl IpNet {
         let (addr_part, prefix) = match entry.split_once('/') {
             Some((addr, len)) => {
                 let len: u8 = len.trim().parse().ok()?;
-                (addr, len)
+                (addr, Some(len))
             }
-            None => (entry, 0),
+            None => (entry, None),
         };
         let addr: IpAddr = addr_part.trim().parse().ok()?;
         let max = match addr {
             IpAddr::V4(_) => 32,
             IpAddr::V6(_) => 128,
         };
+        // A bare host entry means exactly that host. Prefix 0 would match
+        // every address and silently disable the allowlist.
+        let prefix = prefix.unwrap_or(max);
         if prefix > max {
             return None;
         }
@@ -98,6 +101,17 @@ mod tests {
     #[test]
     fn empty_list_allows_everything() {
         assert!(client_allowed("192.0.2.5", &[]));
+    }
+
+    #[test]
+    fn a_bare_host_matches_only_that_host() {
+        let list = nets(&["10.0.0.5"]);
+        assert!(client_allowed("10.0.0.5", &list));
+        assert!(!client_allowed("10.0.0.6", &list),
+                "a bare host must not become /0");
+        let v6 = nets(&["2001:db8::1"]);
+        assert!(client_allowed("2001:db8::1", &v6));
+        assert!(!client_allowed("2001:db8::2", &v6));
     }
 
     #[test]

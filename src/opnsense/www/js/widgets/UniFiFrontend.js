@@ -82,7 +82,7 @@ export default class UniFiFrontend extends BaseTableWidget {
             this.apiGet('/api/unifi-frontend/resources/health'),
             this.apiGet('/api/unifi-frontend/console/status'),
             this.apiGet('/api/unifi-frontend/mcp/status'),
-            this.apiGet('/api/unifi-frontend/settings/controller-status'),
+            this.apiGet('/api/unifi-frontend/settings/controllerStatus'),
         ]);
         const describe = info.status === 'fulfilled' ? info.value : null;
         const health = subsystems.status === 'fulfilled' ? subsystems.value : [];

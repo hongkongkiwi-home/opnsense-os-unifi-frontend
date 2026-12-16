@@ -105,6 +105,10 @@ class ControllerState(object):
                                      'model': 'U7PG2'}]
         self.integration_clients = [{'id': 'c1', 'name': 'phone',
                                      'mac': 'aa:bb:cc:dd:ee:02'}]
+        # A 200 that is not the integration API (SPA/proxy), and a redirect
+        # instead of a list answer.
+        self.integration_html = False
+        self.redirect_api = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -174,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/proxy/network/integration/v1'):
             if self.headers.get('X-API-KEY') != state.api_key:
                 return self._send(401, {'message': 'invalid API key'})
+            if state.integration_html:
+                return self._send_raw(200, '<!DOCTYPE html><html></html>',
+                                      {'Content-Type': 'text/html'})
             if path.endswith('/sites'):
                 return self._send(200, {'data': state.sites, 'totalCount': 1})
             if path == '/proxy/network/integration/v1/sites/default/devices':
@@ -188,6 +195,10 @@ class Handler(BaseHTTPRequestHandler):
             if state.login_mode == 'classic_only':
                 return self._send(401, {'meta': {'rc': 'error',
                                                  'msg': 'api.err.LoginRequired'}})
+            if state.login_mode == 'cookie_only':
+                return self._send_raw(200, '',
+                                      {'Set-Cookie': 'TOKEN=abc; Path=/; HttpOnly',
+                                       'Content-Type': 'text/plain'})
             if state.login_mode == 'spa_200':
                 return self._send_raw(200, '<!DOCTYPE html><html><body>'
                                       '<div id="unifi-network-app-container">'
@@ -226,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/self/sites':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.sites})
         if path == '/api/s/default/stat/device':
+            if state.redirect_api:
+                return self._send(302, {},
+                                  {'Location': 'https://elsewhere.example/api/device'})
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': state.devices})
         if path == '/api/s/default/stat/health':
             return self._send(200, {'meta': {'rc': 'ok'}, 'data': [

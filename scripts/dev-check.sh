@@ -43,6 +43,10 @@ else
     echo "skipped: cargo not installed (Rust suites and staged binaries need it)"
 fi
 
+if ! python3 -c 'import jinja2' >/dev/null 2>&1; then
+    echo "WARNING: jinja2 is missing; template rendering is not checked (pip install jinja2)"
+fi
+
 for suite in tests/test_unifi_api.py tests/test_unifi_frontend_proxy.py tests/test_unifi_mcp.py \
              tests/test_templates.py tests/test_packaging.py tests/test_view.py; do
     echo "== $suite"

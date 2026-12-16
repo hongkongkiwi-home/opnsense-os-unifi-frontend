@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::files::{read_json_file, write_private};
+use crate::files::{lock_file, read_json_file, write_private};
 use crate::{now, sha256_hex16, UnifiError};
 
 pub const LOGIN_COOLDOWN_SECONDS: f64 = 90.0;
@@ -65,8 +65,16 @@ impl LoginGuard {
         }
     }
 
-    fn save(&self) {
-        let mut entry = self.entry.clone();
+    /// Load, mutate and rewrite the entry under an exclusive lock. Parallel
+    /// helper processes (three dashboard widgets with wrong credentials)
+    /// would otherwise each count one failure against a stale read, and the
+    /// guard would trip after the controller's own ban limit — the failure it
+    /// exists to prevent.
+    fn with_entry<F: FnOnce(&mut Value)>(&mut self, mutate: F) {
+        let lock_path = self.path.with_extension("lock");
+        let _lock = lock_file(&lock_path).ok();
+        let mut entry = Self::load(&self.path, &self.base_url, &self.fingerprint);
+        mutate(&mut entry);
         if let Some(map) = entry.as_object_mut() {
             map.insert("base_url".into(), Value::String(self.base_url.clone()));
             map.insert("fingerprint".into(), Value::String(self.fingerprint.clone()));
@@ -74,6 +82,7 @@ impl LoginGuard {
         }
         // A read-only /var/db must not break reads.
         let _ = write_private(&self.path, &entry.to_string());
+        self.entry = entry;
     }
 
     /// Raise without contacting the controller when login is paused.
@@ -111,24 +120,27 @@ impl LoginGuard {
     }
 
     pub fn record_credentials_failure(&mut self) {
-        let count = entry_i64(&self.entry, "fail_count") + 1;
-        if let Some(map) = self.entry.as_object_mut() {
-            map.insert("fail_count".into(), json!(count));
-            if count >= self.max_attempts {
-                map.insert("tripped".into(), json!(true));
+        let max = self.max_attempts;
+        self.with_entry(move |entry| {
+            let count = entry_i64(entry, "fail_count") + 1;
+            if let Some(map) = entry.as_object_mut() {
+                map.insert("fail_count".into(), json!(count));
+                if count >= max {
+                    map.insert("tripped".into(), json!(true));
+                }
             }
-        }
-        self.save();
+        });
     }
 
     /// A controller-side ban is not evidence the password is wrong, so it
     /// does not advance the failure count; it only pauses attempts.
     pub fn record_ban(&mut self, cooldown_seconds: Option<f64>) {
         let cooldown = cooldown_seconds.filter(|c| *c != 0.0).unwrap_or(LOGIN_COOLDOWN_SECONDS);
-        if let Some(map) = self.entry.as_object_mut() {
-            map.insert("cooldown_until".into(), json!(now() + cooldown));
-        }
-        self.save();
+        self.with_entry(move |entry| {
+            if let Some(map) = entry.as_object_mut() {
+                map.insert("cooldown_until".into(), json!(now() + cooldown));
+            }
+        });
     }
 
     pub fn record_success(&mut self) {
@@ -184,6 +196,31 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_failures_are_counted_once_each() {
+        let dir = temp_dir("concurrent");
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let dir = dir.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut guard = LoginGuard::new(&dir, "https://c", "fp", 1000);
+                for _ in 0..10 {
+                    guard.record_credentials_failure();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let file = std::fs::read_dir(&dir).unwrap()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .find(|path| path.extension().map(|ext| ext == "json").unwrap_or(false))
+            .expect("guard file");
+        let body: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(body["fail_count"], 20, "every failure must be counted once");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn ban_pauses_without_counting() {
         let dir = temp_dir("ban");
         let mut guard = LoginGuard::new(&dir, "https://c", "fp", 3);
@@ -203,7 +240,11 @@ mod tests {
         guard.record_credentials_failure();
         assert!(dir.read_dir().unwrap().next().is_some());
         guard.record_success();
-        assert!(dir.read_dir().unwrap().next().is_none());
+        // The guard record is gone; the lock file may stay, it holds no state.
+        assert!(!dir.read_dir().unwrap().any(|entry| {
+            entry.map(|entry| entry.path().extension().map(|ext| ext == "json").unwrap_or(false))
+                .unwrap_or(false)
+        }));
         assert_eq!(guard.status()["fail_count"], 0);
         let _ = std::fs::remove_dir_all(&dir);
     }

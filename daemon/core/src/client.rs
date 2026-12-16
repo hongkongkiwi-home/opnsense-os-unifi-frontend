@@ -311,9 +311,20 @@ impl UnifiClient {
                 Err(_) => continue,
             };
             if response.status == 200 {
-                self.mode = Some("api-key".to_string());
-                self.api_root = Some(root.clone());
-                return Ok(Some(root));
+                // A 200 alone is not proof of a working key: proxies and the
+                // controller's SPA answer unknown paths with HTML or an empty
+                // body. The integration API always returns {"data": [...]}.
+                if Self::data_array(&response) {
+                    self.mode = Some("api-key".to_string());
+                    self.api_root = Some(root.clone());
+                    return Ok(Some(root));
+                }
+                rejected = Some(UnifiError::with_status(
+                    "the controller answered the API key probe without \
+                     integration data (check the key)",
+                    response.status,
+                ));
+                continue;
             }
             if response.status == 401 || response.status == 403 {
                 // The key is wrong for this candidate base. Fall back to a
@@ -356,12 +367,22 @@ impl UnifiClient {
     /// a cookie, a CSRF token, or an explicit JSON body. The SPA serves its
     /// HTML page with a 200 for paths it does not know, which must not count.
     fn login_confirmed(response: &Response) -> bool {
+        // `set-cookie` lives in `set_cookies`, not `headers`. A login is
+        // confirmed by the session artifact it hands out, never by a bare
+        // 200: the SPA answers unknown paths with HTML and a 200.
         response.status == 200
-            && (response.header("set-cookie").is_some()
-                || response.header("x-csrf-token").is_some()
-                || response.header("content-type")
-                    .map(|value| value.to_ascii_lowercase().contains("json"))
-                    .unwrap_or(false))
+            && (!response.set_cookies.is_empty()
+                || response.header("x-csrf-token").is_some())
+    }
+
+    /// True for a JSON body shaped like a list answer: an object carrying a
+    /// `data` array. Used wherever a bare 200 is not trustworthy.
+    fn data_array(response: &Response) -> bool {
+        response
+            .json()
+            .ok()
+            .and_then(|value| value.get("data").and_then(Value::as_array).map(|_| ()))
+            .is_some()
     }
 
     /// The auth filter's 401 for "this is not a login endpoint", as opposed
@@ -498,7 +519,8 @@ impl UnifiClient {
             let url = format!("{}/self/sites", self.api_root.clone().unwrap());
             let probe = self.send(&url, "GET", &self.session_headers(), None);
             if let Ok(probe) = probe {
-                if probe.status == 200 {
+                // A dead session can still answer 200 with the SPA's HTML.
+                if probe.status == 200 && Self::data_array(&probe) {
                     return Ok(());
                 }
             }
@@ -580,12 +602,31 @@ impl UnifiClient {
         Ok(format!("{}/{}", api_root, path.replace("{site}", &self.site)))
     }
 
+    /// Any non-2xx answer is a failure. A redirect is not success either:
+    /// reporting "applied" after a 301 to another scheme or host hides a
+    /// wrong controller URL.
+    fn check_status(&self, response: &Response, fallback: &str) -> Result<(), UnifiError> {
+        if response.status < 300 {
+            return Ok(());
+        }
+        if (300..400).contains(&response.status) {
+            let location = response.header("location").unwrap_or("(no Location header)");
+            return Err(UnifiError::with_status(
+                format!(
+                    "the controller redirected the request (HTTP {}) to {}; \
+                     use that scheme and host in the controller URL",
+                    response.status, location
+                ),
+                response.status,
+            ));
+        }
+        Err(self.error_from(response, fallback))
+    }
+
     fn once(&mut self, method: &str, path: &str, payload: Option<&Value>) -> Result<Value, UnifiError> {
         let url = self.api_url(path)?;
         let response = self.authorized(method, &url, payload)?;
-        if response.status >= 400 {
-            return Err(self.error_from(&response, "request failed"));
-        }
+        self.check_status(&response, "request failed")?;
         response.json()
     }
 
@@ -624,6 +665,9 @@ impl UnifiClient {
         if path.is_empty() {
             return Err(UnifiError::new("raw needs a path"));
         }
+        if path.chars().any(char::is_control) {
+            return Err(UnifiError::new("raw path may not contain control characters"));
+        }
         if path.contains("://") || path.starts_with("//") {
             return Err(UnifiError::new("raw takes a controller-relative path, not a URL"));
         }
@@ -650,9 +694,7 @@ impl UnifiClient {
         }
         let url = self.api_url(&path)?;
         let response = self.authorized(method, &url, payload)?;
-        if response.status >= 400 {
-            return Err(self.error_from(&response, "request failed"));
-        }
+        self.check_status(&response, "request failed")?;
         response.json()
     }
 

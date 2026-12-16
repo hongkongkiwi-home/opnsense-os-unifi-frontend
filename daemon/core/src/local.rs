@@ -238,7 +238,10 @@ pub fn filter_bind_errors(body: &str, limit: usize) -> Vec<String> {
         .map(|line| {
             let mut line = line.to_string();
             if line.len() > 200 {
-                line.truncate(200);
+                // Never split a multibyte character: truncate panics on a
+                // non-boundary, and this runs outside the CLI panic guard.
+                let cut = (0..=200).rev().find(|i| line.is_char_boundary(*i)).unwrap_or(0);
+                line.truncate(cut);
             }
             line
         })

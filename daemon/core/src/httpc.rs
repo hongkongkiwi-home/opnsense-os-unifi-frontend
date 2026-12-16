@@ -21,6 +21,10 @@ use serde_json::Value;
 
 use crate::{parse_url, MAX_BODY, USER_AGENT, UnifiError};
 
+/// Response headers beyond this are rejected: a peer must not grow our
+/// buffer without bound by never sending the blank line.
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: u16,
@@ -159,6 +163,20 @@ fn exchange<S: Read + Write>(
         Some(query) => format!("{}?{}", parsed.path, query),
         None => parsed.path.clone(),
     };
+    // Never write control characters into the request line or a header: a
+    // CR/LF there smuggles a second request (the raw path and configured
+    // URLs are the only ways one could get here).
+    if request.method.chars().any(|c| c.is_ascii_control() || c.is_whitespace())
+        || target.chars().any(char::is_control)
+        || request.headers.iter().any(|(name, value)| {
+            name.chars().any(char::is_control) || value.chars().any(char::is_control)
+        })
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "request contains control characters",
+        ));
+    }
     let default_port = if parsed.scheme == "https" { 443 } else { 80 };
     let host_header = if parsed.port == default_port {
         host.clone()
@@ -276,6 +294,12 @@ fn read_response(stream: &mut dyn Read) -> Result<Response, std::io::Error> {
             ));
         }
         buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > MAX_HEADER_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "response headers too large",
+            ));
+        }
     };
     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
     let mut lines = head.split("\r\n");
@@ -377,12 +401,26 @@ fn read_chunked(stream: &mut dyn Read, mut buffer: Vec<u8>) -> Result<Vec<u8>, s
                 ));
             }
             buffer.extend_from_slice(&chunk[..read]);
+            if buffer.len() - consumed > 8 * 1024 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "chunk size line too long",
+                ));
+            }
         };
         let size_line = String::from_utf8_lossy(&buffer[consumed..line_end]).into_owned();
         let size_text = size_line.split(';').next().unwrap_or("").trim().to_string();
         let size = usize::from_str_radix(&size_text, 16).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed chunked body")
         })?;
+        // Reject before any arithmetic: `consumed + size + 2` would wrap for
+        // a huge size and the unbounded loop would buffer without a ceiling.
+        if size > MAX_BODY {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "chunked body exceeds the size limit",
+            ));
+        }
         consumed = line_end + 2;
         if size == 0 {
             // Trailer section up to the final CRLF; nothing needed from it.
@@ -413,6 +451,36 @@ mod tests {
     use super::*;
 
     #[test]
+    #[test]
+    fn rejects_oversized_chunk_sizes_without_panicking() {
+        let mut stream = std::io::Cursor::new(b"ffffffffffffffff\r\n".to_vec());
+        let error = read_chunked(&mut stream, Vec::new()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn caps_the_header_block() {
+        let mut stream = std::io::Cursor::new(vec![b'A'; MAX_HEADER_BYTES + 1024]);
+        let error = read_response(&mut stream).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_control_characters_in_the_request() {
+        let parsed = crate::ParsedUrl {
+            scheme: "https".into(),
+            host: "h".into(),
+            port: 443,
+            path: "/x\r\nX-Injected: 1".into(),
+            query: None,
+        };
+        let mut stream = std::io::Cursor::new(Vec::new());
+        let request = Request::new("GET", "https://h/x");
+        let error = exchange(&mut stream, &parsed, &request).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(stream.into_inner().is_empty(), "nothing may be written");
+    }
+
     fn header_lookup_is_case_insensitive() {
         let response = Response {
             status: 200,

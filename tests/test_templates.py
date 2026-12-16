@@ -156,19 +156,6 @@ class TemplateTests(unittest.TestCase):
         self.assertFalse(data['read_only'])
         self.assertEqual(data['token'], '')
 
-    def test_mcp_config_feeds_the_daemon(self):
-        """The rendered MCP config must be accepted by the server parser."""
-        import sys
-        sys.path.insert(0, os.path.join(ROOT, 'src', 'opnsense', 'scripts', 'OPNsense', 'UnifiFrontend'))
-        import unifi_frontend_mcp as unifi_mcp
-        data = self.render(MCP, FULL_CONFIG)
-        app = unifi_mcp.McpServer(data)
-        self.assertEqual(app.listen, '127.0.0.1')
-        self.assertEqual(app.port, 8201)
-        self.assertTrue(app.read_only)
-        self.assertEqual(app.token, 'tok-abc')
-        self.assertTrue(len(app.tools.tools) >= 10)
-
     def test_fresh_install_renders_defaults(self):
         for config in ({}, {'OPNsense': {}}, {'OPNsense': {'UnifiFrontend': {}}}):
             plugin = self.render(PLUGIN, config)

@@ -76,6 +76,11 @@ class ControllerTestCase(FakeControllerTestCase):
         payload = json.loads(result.stdout) if result.stdout else {}
         return result.returncode, payload, result.stderr
 
+    def guard_files(self):
+        """Guard records only: the .lock file carries no state."""
+        return [f for f in os.listdir(self.state_dir)
+                if f.startswith('login-guard-') and f.endswith('.json')]
+
 
 class AuthTests(ControllerTestCase):
     def describe(self, **overrides):
@@ -85,9 +90,6 @@ class AuthTests(ControllerTestCase):
     def session_file(self):
         files = [f for f in os.listdir(self.state_dir) if f.startswith('session-')]
         return os.path.join(self.state_dir, files[0]) if files else None
-
-    def guard_files(self):
-        return [f for f in os.listdir(self.state_dir) if f.startswith('login-guard-')]
 
     def test_api_key_is_preferred(self):
         code, payload, _ = self.run_cli('describe', api_key='good-key')
@@ -177,8 +179,7 @@ class LoginGuardTests(ControllerTestCase):
                 if r[1] in ('/api/auth/login', '/api/login')]
 
     def guard_file(self):
-        files = [f for f in os.listdir(self.state_dir)
-                 if f.startswith('login-guard-')]
+        files = self.guard_files()
         return os.path.join(self.state_dir, files[0]) if files else None
 
     def session_file(self):
@@ -230,6 +231,34 @@ class LoginGuardTests(ControllerTestCase):
         self.assertEqual(self.login_paths(), ['/api/auth/login', '/api/login'])
         self.assertEqual(payload['data']['login_guard']['fail_count'], 0)
 
+    def test_login_with_only_a_cookie_is_accepted(self):
+        """Set-Cookie is carried in its own field, not headers; a login that
+        hands out only a cookie is still a working login."""
+        self.server.state.login_mode = 'cookie_only'
+        _, payload, _ = self.run_cli('describe')
+        self.assertTrue(payload['ok'], payload)
+        self.assertEqual(payload['data']['mode'], 'session')
+
+    def test_api_key_probe_rejects_a_html_200(self):
+        """A proxy or the SPA can answer the integration probe with 200 and
+        HTML; that must not pin api-key mode when a local account works."""
+        self.server.state.integration_html = True
+        _, payload, _ = self.run_cli('describe', api_key='good-key')
+        self.assertTrue(payload['ok'], payload)
+        self.assertEqual(payload['data']['mode'], 'session')
+        # Without a local account the probe failure is the error to report.
+        # A fresh state dir: the cached session from the first call would
+        # otherwise answer the probe and hide the failure.
+        self.state_dir = tempfile.mkdtemp(prefix='unifi-state-')
+        self.addCleanup(shutil.rmtree, self.state_dir, True)
+        _, payload, _ = self.run_cli('describe', api_key='good-key',
+                                     username='', password='')
+        self.assertFalse(payload['ok'])
+        # The next candidate answers 401, so the reported error is the
+        # key/permission hint; the point is that the HTML 200 never became a
+        # working api-key session.
+        self.assertIn('API key', payload['error'])
+
     def test_spa_html_200_is_not_a_login(self):
         """The SPA answers unknown paths with 200 and HTML. Accepting that
         as a login used to resolve the wrong API root."""
@@ -266,7 +295,8 @@ class LoginGuardTests(ControllerTestCase):
         self.assertEqual(payload['data']['mode'], 'session')
         self.assertEqual(payload['data']['login_guard']['fail_count'], 0)
         self.assertFalse(payload['data']['login_guard']['tripped'])
-        files = [f for f in os.listdir(self.state_dir) if f.startswith('login-guard-')]
+        files = [f for f in os.listdir(self.state_dir)
+                 if f.startswith('login-guard-') and f.endswith('.json')]
         self.assertEqual(files, [], 'a successful login clears the guard')
 
     def test_guard_file_is_private(self):
@@ -411,6 +441,15 @@ class ResourceTests(ControllerTestCase):
         _, payload, _ = self.run_cli('client', 'aa:bb:cc:dd:ee:ff', 'block-sta')
         self.assertTrue(payload['ok'], payload)
         self.assertEqual(self.server.state.last_write[1], '/api/s/default/cmd/stamgr')
+
+    def test_redirect_is_an_error_not_an_empty_list(self):
+        """A 301/302 to another host is a configuration error, not 'no
+        devices': reporting success hides a wrong controller URL."""
+        self.server.state.redirect_api = True
+        _, payload, _ = self.run_cli('list', 'devices')
+        self.assertFalse(payload['ok'])
+        self.assertIn('redirected', payload['error'])
+        self.assertIn('elsewhere.example', payload['error'])
 
     def test_health(self):
         _, payload, _ = self.run_cli('health')
@@ -739,12 +778,14 @@ class LocalDiagnosticsTests(ControllerTestCase):
     def fixture_root(self):
         root = tempfile.mkdtemp(prefix='unifi-local-')
         rc = os.path.join(root, 'usr', 'local', 'etc', 'rc.d')
-        data = os.path.join(root, 'usr', 'local', 'share', 'java', 'unifi', 'data')
-        logs = os.path.join(root, 'var', 'db', 'unifi', 'logs')
+        install = os.path.join(root, 'usr', 'local', 'share', 'java', 'unifi')
+        data = os.path.join(install, 'data')
+        logs = os.path.join(install, 'logs')
         for path in (rc, data, logs):
             os.makedirs(path)
         with open(os.path.join(rc, 'unifi'), 'w') as handle:
-            handle.write('#!/bin/sh\n')
+            # The real rc script uses the rc.subr default form.
+            handle.write('#!/bin/sh\n: ${unifi_chdir=/usr/local/share/java/unifi}\n')
         with open(os.path.join(data, 'system.properties'), 'w') as handle:
             handle.write('# comment\nunifi.https.port=8445\n')
         with open(os.path.join(logs, 'server.log'), 'w') as handle:

@@ -181,9 +181,26 @@ class TargetTests(unittest.TestCase):
         allowed = ('/usr/local/etc/unifi-frontend/', '/etc/newsyslog.conf.d/',
                    '/etc/rc.conf.d/')
         for line in lines:
-            source, target = line.split(':')
+            parts = line.split(':')
+            self.assertGreaterEqual(len(parts), 2, line)
+            source, target = parts[0], parts[1]
             self.assertTrue(os.path.isfile(os.path.join(TEMPLATE_DIR, source)), source)
             self.assertTrue(target.startswith(allowed), target)
+            if len(parts) >= 4 and parts[3]:
+                self.assertRegex(parts[3], r'^0[0-7]{3}$', line)
+
+    def test_secret_configs_render_0600(self):
+        """config.json carries the controller password/key and mcp.json the
+        bearer token; both targets must pin mode 0600 in +TARGETS."""
+        with open(os.path.join(TEMPLATE_DIR, '+TARGETS')) as handle:
+            lines = [line.strip() for line in handle if line.strip()]
+        modes = {}
+        for line in lines:
+            parts = line.split(':')
+            if len(parts) >= 4:
+                modes[parts[1]] = parts[3]
+        self.assertEqual(modes.get('/usr/local/etc/unifi-frontend/config.json'), '0600')
+        self.assertEqual(modes.get('/usr/local/etc/unifi-frontend/mcp.json'), '0600')
 
     def test_settings_drive_the_boot_start(self):
         """Enabling a daemon in the settings must persist to boot: the

@@ -339,6 +339,46 @@ class ProxyTestCase(unittest.TestCase):
         self.assertIn(b'HTTP/1.1', response, 'no error response for oversized body')
         sock.close()
 
+    def test_chunked_size_overflow_is_refused(self):
+        """A chunk size that overflows the size check must be refused, and
+        the proxy must keep serving afterwards."""
+        header = ('POST /echo HTTP/1.1\r\nHost: x\r\n'
+                  'Transfer-Encoding: chunked\r\n\r\n'
+                  'ffffffffffffffff\r\n').encode('latin-1')
+        context = ssl._create_unverified_context()
+        raw = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+        sock = context.wrap_socket(raw, server_hostname='127.0.0.1')
+        sock.sendall(header)
+        try:
+            sock.settimeout(10)
+            response = sock.recv(4096)
+        except socket.timeout:
+            response = b''
+        self.assertTrue(response.startswith(b'HTTP/1.1 4')
+                        or response == b'', response[:80])
+        sock.close()
+        # Still alive: a normal request works.
+        response, _ = self.fetch('/')
+        self.assertEqual(response.status, 200)
+
+    def test_transfer_encoding_and_content_length_together_are_refused(self):
+        header = ('POST /echo HTTP/1.1\r\nHost: x\r\n'
+                  'Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n'
+                  '0\r\n\r\n').encode('latin-1')
+        context = ssl._create_unverified_context()
+        raw = socket.create_connection(('127.0.0.1', self.port), timeout=10)
+        sock = context.wrap_socket(raw, server_hostname='127.0.0.1')
+        sock.sendall(header)
+        response = b''
+        deadline = time.time() + 10
+        while b'HTTP/1.1' not in response and time.time() < deadline:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+        self.assertIn(b'400', response.split(b'\r\n')[0])
+        sock.close()
+
     def test_head_gets_no_body_read(self):
         response, body = self.fetch('/', method='HEAD')
         self.assertEqual(response.status, 200)

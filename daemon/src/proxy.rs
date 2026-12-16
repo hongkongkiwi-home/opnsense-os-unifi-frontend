@@ -107,7 +107,11 @@ impl ProxyServer {
         loop {
             let (stream, peer) = match listener.accept().await {
                 Ok(accepted) => accepted,
-                Err(_) => continue,
+                Err(_) => {
+                    // Descriptor exhaustion would otherwise spin a core.
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    continue;
+                }
             };
             let server = Arc::clone(&self);
             let peer_ip = peer.ip().to_string();
@@ -174,9 +178,28 @@ impl ProxyServer {
         }
 
         let target = normalize_target(&raw_target);
-        let expects_continue = header_get(&headers, "expect")
-            .map(|value| crate::http::contains_bytes(value, b"100-continue"))
-            .unwrap_or(false);
+        // Framing validation before a body byte is read. Transfer-Encoding
+        // plus Content-Length is ambiguous (request smuggling), and only a
+        // single chunked TE is understood. Token matching is case-insensitive
+        // because `Chunked` is legal.
+        let has_te = headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(b"transfer-encoding"));
+        let has_cl = headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(b"content-length"));
+        let te_chunked = crate::http::header_has_token(&headers, b"transfer-encoding", "chunked");
+        if has_te && !te_chunked {
+            return Err(Fail::Http(400, "unsupported Transfer-Encoding".to_string()));
+        }
+        if has_te && has_cl {
+            return Err(Fail::Http(
+                400,
+                "Transfer-Encoding and Content-Length together".to_string(),
+            ));
+        }
+        let expects_continue =
+            crate::http::header_has_token(&headers, b"expect", "100-continue");
         if expects_continue {
             client
                 .write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
@@ -189,9 +212,6 @@ impl ProxyServer {
         // Rebuild the request head for the controller.
         let wants_upgrade = header_get(&headers, "upgrade")
             .map(|value| value.eq_ignore_ascii_case(b"websocket"))
-            .unwrap_or(false);
-        let te_chunked = header_get(&headers, "transfer-encoding")
-            .map(|value| crate::http::contains_bytes(value, b"chunked"))
             .unwrap_or(false);
         if !te_chunked {
             let lengths: Vec<&[u8]> = headers
@@ -483,11 +503,11 @@ async fn tunnel_direction(
 }
 
 async fn read_request_body(reader: &mut Client, headers: &Headers) -> Result<Vec<u8>, Fail> {
-    let encoding = header_get(headers, "transfer-encoding").unwrap_or(b"");
-    if crate::http::contains_bytes(encoding, b"chunked") {
+    if crate::http::header_has_token(headers, b"transfer-encoding", "chunked") {
         return read_chunked(reader)
             .await
-            .map_err(|message| Fail::Http(502, message));
+            // The client sent the malformed body; the gateway did not fail.
+            .map_err(|message| Fail::Http(400, message));
     }
     if let Some(length) = header_get(headers, "content-length") {
         let parsed: usize = std::str::from_utf8(length)
@@ -522,8 +542,7 @@ async fn forward_body(
     if status == 204 || status == 304 || (100..200).contains(&status) {
         return Ok(());
     }
-    let encoding = header_get(headers, "transfer-encoding").unwrap_or(b"");
-    if crate::http::contains_bytes(encoding, b"chunked") {
+    if crate::http::header_has_token(headers, b"transfer-encoding", "chunked") {
         // Stream chunk-by-chunk; the response head is already committed, so
         // a mid-body failure can only close the connection, not 502 into
         // the middle of an open chunked stream.

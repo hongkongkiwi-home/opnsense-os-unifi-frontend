@@ -25,8 +25,14 @@ pub fn serve(listener: TcpListener, server: Arc<McpServer>) -> ! {
         }
         match stream {
             Ok(stream) => {
+                // A stalled peer must not pin this thread forever: the body
+                // and header reads happen before authentication.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                 let server = server.clone();
-                std::thread::spawn(move || {
+                // Builder::spawn reports failure instead of panicking the
+                // accept loop when the OS refuses a new thread.
+                let spawned = std::thread::Builder::new().spawn(move || {
                     // A panic in one connection must not take the accept
                     // loop (and every other client) down with it.
                     let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -36,11 +42,39 @@ pub fn serve(listener: TcpListener, server: Arc<McpServer>) -> ! {
                         eprintln!("unifi-frontend-mcp: connection handler panicked");
                     }
                 });
+                if let Err(error) = spawned {
+                    eprintln!("unifi-frontend-mcp: cannot spawn handler: {}", error);
+                }
             }
-            Err(_) => continue,
+            Err(_) => {
+                // Descriptor exhaustion would otherwise spin a core.
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
         }
     }
     std::process::exit(0)
+}
+
+/// Longest request line or header line accepted; anything longer closes the
+/// connection instead of growing a String without bound.
+const MAX_LINE: usize = 8 * 1024;
+/// Total header block cap.
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+
+fn read_line_capped(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<String>> {
+    let mut line = String::new();
+    let read = reader.by_ref().take(MAX_LINE as u64).read_line(&mut line)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if !line.ends_with('\n') && line.len() >= MAX_LINE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "request line too long",
+        ));
+    }
+    Ok(Some(line))
 }
 
 struct IncomingRequest {
@@ -60,10 +94,9 @@ enum ReadOutcome {
 }
 
 fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<ReadOutcome> {
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
+    let Some(line) = read_line_capped(reader)? else {
         return Ok(ReadOutcome::Closed);
-    }
+    };
     let line = line.trim_end().to_string();
     if line.is_empty() {
         return Ok(ReadOutcome::Closed);
@@ -73,10 +106,14 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<ReadOutcom
     let target = parts.next().unwrap_or_default().to_string();
     let version = parts.next().unwrap_or("HTTP/1.1").to_string();
     let mut headers: Vec<(String, String)> = Vec::new();
+    let mut header_bytes = 0usize;
     loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header)? == 0 {
+        let Some(header) = read_line_capped(reader)? else {
             return Ok(ReadOutcome::Closed);
+        };
+        header_bytes += header.len();
+        if header_bytes > MAX_HEADER_BYTES {
+            return Ok(ReadOutcome::TooLarge);
         }
         let header = header.trim_end();
         if header.is_empty() {

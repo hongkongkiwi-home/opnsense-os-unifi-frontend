@@ -141,11 +141,17 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(reader: &mut R) -> Result<Vec<u8
     }
 }
 
-/// Case is handled by the caller; this is a plain byte-substring test.
-pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+/// True when a header carries `token` as one of its comma-separated values,
+/// case-insensitively (`Transfer-Encoding: Chunked` is legal).
+pub fn header_has_token(headers: &Headers, name: &[u8], token: &str) -> bool {
+    headers
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+        .any(|(_, value)| {
+            String::from_utf8_lossy(value)
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case(token))
+        })
 }
 
 /// First offset of `needle` in `haystack`.
@@ -208,7 +214,9 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8
         let total = size
             .checked_add(2)
             .ok_or_else(|| "bad chunk size".to_string())?;
-        if out.len() + total > MAX_BODY {
+        // Saturating: `out.len() + total` wraps for a huge size and would
+        // pass the cap, then buffer without a ceiling.
+        if total > MAX_BODY.saturating_sub(out.len()) {
             return Err("chunked body too large".to_string());
         }
         if size == 0 {

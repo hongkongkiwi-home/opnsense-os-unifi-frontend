@@ -58,6 +58,11 @@ class SettingsController extends ApiMutableModelControllerBase
     public function testAction()
     {
         $force = (string)$this->request->get('force');
+        // force=1 fires a real login attempt; a top-level GET navigation
+        // must not be able to re-trip the guard.
+        if ($force === '1' && !$this->request->isPost()) {
+            return ['status' => 'failed', 'message' => 'POST required for force'];
+        }
         return (new Client())->envelope($force === '1' ? 'describe_force' : 'describe');
     }
 
@@ -93,6 +98,9 @@ class SettingsController extends ApiMutableModelControllerBase
      */
     public function controllerRestartAction()
     {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed', 'message' => 'POST required'];
+        }
         return (new Client())->envelope('controller_restart');
     }
 }

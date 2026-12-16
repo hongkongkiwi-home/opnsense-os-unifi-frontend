@@ -23,6 +23,38 @@ fn fsync_dir(path: &std::path::Path) {
     }
 }
 
+/// Serialize a read-modify-write across processes sharing a state file.
+/// `flock` releases on drop and on process exit, so a crashed helper can
+/// never wedge the next one.
+pub struct FileLock {
+    file: std::fs::File,
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        unsafe {
+            libc::flock(std::os::unix::io::AsRawFd::as_raw_fd(&self.file), libc::LOCK_UN);
+        }
+    }
+}
+
+/// Take an exclusive advisory lock on `path`, creating it 0600 if needed.
+pub fn lock_file(path: &std::path::Path) -> std::io::Result<FileLock> {
+    if let Some(directory) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(directory)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    let rc = unsafe { libc::flock(std::os::unix::io::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(FileLock { file })
+}
+
 /// Write `data` to `path` with 0600 permissions, atomically.
 pub fn write_private(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     let directory = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
@@ -88,6 +120,21 @@ mod tests {
         write_private(&path, "{\"b\":2}").unwrap();
         let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(parsed["b"], 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_file_serializes_and_is_private() {
+        let dir = std::env::temp_dir().join(format!("unifi-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("state.lock");
+        {
+            let _guard = lock_file(&path).unwrap();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // Released: the next lock is granted immediately.
+        let _again = lock_file(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -178,16 +178,18 @@ $(document).ready(function () {
 
     function showTestResult(info) {
         var text;
-        if (info.status === 'ok') {
-            text = 'OK: authenticated with ' + (info.data.mode === 'api-key' ? 'an API key' : 'a local account');
-            var guard = info.data.login_guard || {};
+        // apiGet already unwraps the envelope: info is the describe payload
+        // itself (url, mode, site, login_guard), not {status, data}.
+        if (info && info.mode) {
+            text = 'OK: authenticated with ' + (info.mode === 'api-key' ? 'an API key' : 'a local account');
+            var guard = info.login_guard || {};
             if (guard.cooldown_remaining > 0) {
                 text += ' (logins paused for ' + guard.cooldown_remaining + 's: the controller is refusing them)';
             } else if (guard.fail_count > 0) {
                 text += ' (' + guard.fail_count + ' rejected login(s) recorded)';
             }
         } else {
-            text = info.message;
+            text = (info && info.message) ? info.message : 'Request failed';
         }
         $('#unifi-test-result').removeClass('hidden').text(text);
     }
