@@ -48,7 +48,6 @@ if [ "$WAS_RUNNING" = "yes" ]; then
 configctl unifi_frontend.proxy_stop >/dev/null 2>&1 || /usr/local/opnsense/scripts/OPNsense/UnifiFrontend/unifi-frontend-proxy stop --config /usr/local/etc/unifi-frontend/proxy.json --pidfile /var/run/unifi_frontend_proxy.pid >/dev/null 2>&1 || true
 EOF
 fi
-find "$REPO_ROOT/src" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 echo "==> Syncing plugin files to $HOST:/usr/local/ ..."
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
     -C "$REPO_ROOT/src" -cf - opnsense \
