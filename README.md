@@ -9,16 +9,16 @@ console. This plugin manages it over its API, embeds its console in an
 OPNsense tab, exposes the same objects to agents over MCP, and puts a status
 widget on the dashboard.
 
-[![CI](https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend/actions/workflows/ci.yml)
+[![CI](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/ci.yml)
 [![License: BSD-2-Clause](https://img.shields.io/badge/license-BSD--2--Clause-blue?style=flat-square)](LICENSE)
 [![OPNsense](https://img.shields.io/badge/OPNsense-24%2F25%2F26-e07a24?style=flat-square)](https://opnsense.org/)
-[![opnsense-packages](https://img.shields.io/badge/hongkongkiwi--home-opnsense--packages-1f6feb?style=flat-square)](https://github.com/hongkongkiwi-home/opnsense-packages)
+[![opnsense-packages](https://img.shields.io/badge/hongkongkiwi--home-opnsense--packages-1f6feb?style=flat-square)](https://github.com/hongkongkiwi-opnsense/opnsense-packages)
 
 </div>
 
 > Unofficial project. Not affiliated with Ubiquiti. Part of the
-> [hongkongkiwi-home](https://github.com/hongkongkiwi-home) OPNsense plugin
-> collection ([opnsense-packages](https://github.com/hongkongkiwi-home/opnsense-packages)).
+> [hongkongkiwi-opnsense](https://github.com/hongkongkiwi-opnsense) OPNsense plugin
+> collection ([opnsense-packages](https://github.com/hongkongkiwi-opnsense/opnsense-packages)).
 
 [Features](#features) · [Install](#install) · [Configure](#configure) · [Embedded console](#embedded-console) · [MCP server](#mcp-server-for-agents) · [Dashboard widget](#dashboard-widget) · [Security](#security-notes) · [Testing](#testing)
 
@@ -91,13 +91,13 @@ route, menu pattern or MCP tool is needed.
 
 `os-unifi-frontend` (`Makefile` version `1.0.4`) does not yet have a tagged
 `v*` `.pkg` release, so it is not yet published in the unified
-[hongkongkiwi-home/opnsense-packages](https://github.com/hongkongkiwi-home/opnsense-packages)
+[hongkongkiwi-opnsense/opnsense-packages](https://github.com/hongkongkiwi-opnsense/opnsense-packages)
 package catalog. Once a `v*` `.pkg` release is published, you will be able to
 install it directly with `pkg install os-unifi-frontend` after bootstrapping
 the repository on the firewall:
 
 ```sh
-fetch -o /tmp/bootstrap.sh https://github.com/hongkongkiwi-home/opnsense-packages/releases/latest/download/bootstrap.sh && sh /tmp/bootstrap.sh
+fetch -o /tmp/bootstrap.sh https://github.com/hongkongkiwi-opnsense/opnsense-packages/releases/latest/download/bootstrap.sh && sh /tmp/bootstrap.sh
 ```
 
 ### Build and deploy from source

@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 Please report security issues privately via GitHub Security Advisories at
-https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend/security/advisories.
+https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/security/advisories.
 
 ## Security Notes
 - The console proxy port has **no application authentication**; it exists so

@@ -59,7 +59,7 @@ origin: "net-mgmt/os-unifi-frontend"
 categories: ["net-mgmt"]
 licenses: ["BSD2CLAUSE"]
 comment: "UniFi controller frontend: devices, clients, WLANs, networks, firewall, console and MCP"
-www: "https://github.com/hongkongkiwi-home/opnsense-os-unifi-frontend"
+www: "https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend"
 maintainer: "andy@starship.nexus"
 prefix: "/"
 abi: "${ABI}"

@@ -18,6 +18,7 @@ echo "==> Removing plugin files..."
 # unifi-frontend-api (helper CLI) and unifi-frontend-mcp live in the same
 # scripts directory and go with it.
 rm -rf /usr/local/opnsense/scripts/OPNsense/UnifiFrontend \
+       /usr/local/opnsense/version/unifi-frontend \
        /usr/local/opnsense/mvc/app/controllers/OPNsense/UnifiFrontend \
        /usr/local/opnsense/mvc/app/models/OPNsense/UnifiFrontend \
        /usr/local/opnsense/mvc/app/views/OPNsense/UnifiFrontend \
