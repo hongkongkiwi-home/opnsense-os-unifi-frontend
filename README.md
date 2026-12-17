@@ -9,10 +9,12 @@ console. This plugin manages it over its API, embeds its console in an
 OPNsense tab, exposes the same objects to agents over MCP, and puts a status
 widget on the dashboard.
 
-[![CI](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/ci.yml/badge.svg)](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/ci.yml)
+[![CI](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/release.yml/badge.svg)](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/actions/workflows/release.yml)
 [![License: BSD-2-Clause](https://img.shields.io/badge/license-BSD--2--Clause-blue?style=flat-square)](LICENSE)
 [![OPNsense](https://img.shields.io/badge/OPNsense-24%2F25%2F26-e07a24?style=flat-square)](https://opnsense.org/)
-[![opnsense-packages](https://img.shields.io/badge/hongkongkiwi--home-opnsense--packages-1f6feb?style=flat-square)](https://github.com/hongkongkiwi-opnsense/opnsense-packages)
+[![Release](https://img.shields.io/github/v/release/hongkongkiwi-opnsense/opnsense-os-unifi-frontend?label=release&style=flat-square)](https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend/releases/latest)
+[![FreeBSD](https://img.shields.io/badge/FreeBSD-14%20amd64-AB2B28.svg?style=flat-square)](https://www.freebsd.org/)
+[![opnsense-packages](https://img.shields.io/badge/opnsense-packages-1f6feb?style=flat-square)](https://github.com/hongkongkiwi-opnsense/opnsense-packages)
 
 </div>
 
@@ -20,7 +22,7 @@ widget on the dashboard.
 > [hongkongkiwi-opnsense](https://github.com/hongkongkiwi-opnsense) OPNsense plugin
 > collection ([opnsense-packages](https://github.com/hongkongkiwi-opnsense/opnsense-packages)).
 
-[Features](#features) · [Install](#install) · [Configure](#configure) · [Embedded console](#embedded-console) · [MCP server](#mcp-server-for-agents) · [Dashboard widget](#dashboard-widget) · [Security](#security-notes) · [Testing](#testing)
+[Features](#features) · [Install](#installation) · [Configure](#configure) · [Embedded console](#embedded-console) · [MCP server](#mcp-server-for-agents) · [Dashboard widget](#dashboard-widget) · [Security](#security-notes) · [Testing](#testing)
 
 ## Features
 
@@ -85,7 +87,7 @@ route, menu pattern or MCP tool is needed.
   login circuit-breaker state are stored mode `0600` in
   `/var/db/unifi-frontend`; CSRF tokens are handled automatically.
 
-## Install
+## Installation
 
 ### Via `opnsense-packages` (upcoming)
 
@@ -279,10 +281,11 @@ python3 -m venv .venv && .venv/bin/pip install jinja2
 .venv/bin/python tests/test_templates.py
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs
-the template renders, `./scripts/dev-check.sh`, `cargo test --locked`, and
-the FreeBSD cross-compile (`scripts/build-freebsd.sh`) on every push and PR;
-the proxy binary is uploaded as a build artifact.
+GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml))
+runs PHP/shell/XML checks, the template renders, `./scripts/dev-check.sh`, and
+`cargo test --locked` on every push/PR. It then builds all three binaries and
+the FreeBSD 14.2 `.pkg` natively inside a FreeBSD VM; on `v*` tags CI publishes
+the package to Releases and notifies `opnsense-packages`.
 
 The `.pkg` manifest defaults to `abi: FreeBSD:15:amd64` (verified against
 OPNsense 26.7 on a FreeBSD 15.1 base); building on FreeBSD picks the running
@@ -340,6 +343,14 @@ configd service from that name, so everything is consistently
 `unifi-frontend` / `UnifiFrontend`. It manages the whole controller, not
 just its UI — the "frontend" refers to OPNsense being the frontend for
 UniFi.
+
+## Related OPNsense Plugins
+
+Part of the [`hongkongkiwi-opnsense`](https://github.com/hongkongkiwi-opnsense) OPNsense plugin collection:
+
+- **[`opnsense-packages`](https://github.com/hongkongkiwi-opnsense/opnsense-packages)** — Unified signed FreeBSD/OPNsense `pkg` repository.
+- **[`os-authmonkey`](https://github.com/hongkongkiwi-opnsense/opnsense-os-authmonkey)** — Self-hosted identity provider, forward-auth SSO and OAuth 2.1 server for MCP clients.
+- **[`os-anisette-v3-server`](https://github.com/hongkongkiwi-opnsense/opnsense-os-anisette-v3-server)** — Self-hosted Anisette v3 server for SideStore, LiveContainer and AltServer.
 
 ## License
 
