@@ -3,7 +3,7 @@
 # Installs the plugin tree plus the prebuilt console-proxy binary; the MCP
 # server and console proxy stay disabled until you enable them in the UI.
 set -eu
-REPO_URL="${UNIFI_PLUGIN_REPO_URL:-https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend}"
+REPO_URL="${UNIFI_PLUGIN_REPO_URL:-https://github.com/hongkongkiwi-selfhosted/opnsense-os-unifi-frontend}"
 BRANCH="${UNIFI_PLUGIN_BRANCH:-main}"
 TMPDIR="$(mktemp -d /tmp/unifi-frontend-plugin-install.XXXXXX)"
 trap 'rm -rf "$TMPDIR"' EXIT

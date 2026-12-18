@@ -2,7 +2,7 @@
 > OPNsense plugin that drives an existing UniFi Network Application from the firewall GUI: inventory, WLAN/network/firewall editing, device and client actions, an embedded console tab (Rust TLS proxy), an optional MCP server, and a dashboard widget.
 
 ## Quick Facts
-- **Repository:** https://github.com/hongkongkiwi-opnsense/opnsense-os-unifi-frontend
+- **Repository:** https://github.com/hongkongkiwi-selfhosted/opnsense-os-unifi-frontend
 - **Package / Plugin:** `os-unifi-frontend` (`PLUGIN_NAME=unifi-frontend`)
 - **OPNsense Menu:** `Services → UniFi Frontend`; Dashboard widget `UniFi Frontend`
 - **PHP namespace:** `OPNsense\UnifiFrontend`; model mount `//OPNsense/UnifiFrontend`
